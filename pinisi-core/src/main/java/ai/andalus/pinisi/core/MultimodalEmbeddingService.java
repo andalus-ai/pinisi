@@ -27,6 +27,10 @@ public final class MultimodalEmbeddingService {
         this.providers = Objects.requireNonNull(providers, "providers");
     }
 
+    public boolean supportsPair(String providerId, MediaType queryModality, MediaType documentModality) {
+        return providers.supportsPair(providerId, new ai.andalus.pinisi.api.EmbeddingPair(queryModality, documentModality));
+    }
+
     public EmbeddingResponse embed(String providerId, EmbeddingRequest request) {
         Objects.requireNonNull(request, "request");
         MultimodalEmbeddingProvider provider = providers.require(providerId);
