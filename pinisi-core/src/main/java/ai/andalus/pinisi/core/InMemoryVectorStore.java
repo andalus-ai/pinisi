@@ -41,6 +41,18 @@ public final class InMemoryVectorStore implements VectorStore {
 
     @Override
     public synchronized List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query, int limit) {
+        return searchInternal(collection, query, null, limit);
+    }
+
+    @Override
+    public synchronized List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
+                                                  MediaType documentModality, int limit) {
+        Objects.requireNonNull(documentModality, "documentModality");
+        return searchInternal(collection, query, documentModality, limit);
+    }
+
+    private List<VectorMatch> searchInternal(CollectionDescriptor collection, EmbeddingVector query,
+                                             MediaType documentModality, int limit) {
         Objects.requireNonNull(collection, "collection");
         Objects.requireNonNull(query, "query");
         if (limit < 0) throw new IllegalArgumentException("limit must not be negative");
@@ -50,6 +62,7 @@ public final class InMemoryVectorStore implements VectorStore {
                 .filter(entry -> entry.getKey().collectionId.equals(collection.id()))
                 .map(entry -> entry.getValue())
                 .filter(record -> record.embedding().space().equals(collection.definition().embeddingSpace()))
+                .filter(record -> documentModality == null || record.embedding().modality() == documentModality)
                 .map(record -> new VectorMatch(record, similarity(query, record.embedding(),
                         collection.definition().embeddingSpace().metric())))
                 .sorted(Comparator.comparingDouble(VectorMatch::score).reversed()

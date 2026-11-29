@@ -2,6 +2,7 @@ package ai.andalus.pinisi.spi;
 
 import ai.andalus.pinisi.api.CollectionDescriptor;
 import ai.andalus.pinisi.api.EmbeddingVector;
+import ai.andalus.pinisi.api.MediaType;
 import ai.andalus.pinisi.api.VectorMatch;
 import ai.andalus.pinisi.api.VectorRecord;
 import java.util.Collection;
@@ -21,6 +22,23 @@ public interface VectorStore extends CollectionDataStore {
     void upsertAll(CollectionDescriptor collection, Collection<VectorRecord> records);
 
     List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query, int limit);
+
+    /**
+     * Searches only records of the requested document modality.
+     *
+     * <p>The compatibility implementation filters an unbounded result from the
+     * original search method. Stores should override this method to apply the
+     * modality predicate before ranking and limiting.</p>
+     */
+    default List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
+                                     MediaType documentModality, int limit) {
+        if (documentModality == null) throw new NullPointerException("documentModality");
+        if (limit < 1) throw new IllegalArgumentException("limit must be positive");
+        return search(collection, query, Integer.MAX_VALUE).stream()
+                .filter(match -> match.record().embedding().modality() == documentModality)
+                .limit(limit)
+                .toList();
+    }
 
     boolean delete(String collectionId, String vectorId);
 

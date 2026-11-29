@@ -49,6 +49,11 @@ public final class DeletionAwareVectorStore implements VectorStore {
         return delegate.search(requireVisible(collection), query, limit);
     }
 
+    @Override public List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
+                                               ai.andalus.pinisi.api.MediaType documentModality, int limit) {
+        return delegate.search(requireVisible(collection), query, documentModality, limit);
+    }
+
     @Override public boolean delete(String collectionId, String vectorId) {
         requireVisible(collectionId);
         return delegate.delete(collectionId, vectorId);
