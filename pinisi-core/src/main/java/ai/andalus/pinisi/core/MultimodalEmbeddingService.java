@@ -9,6 +9,7 @@ import ai.andalus.pinisi.api.EmbeddingResult;
 import ai.andalus.pinisi.api.EmbeddingSpace;
 import ai.andalus.pinisi.api.MediaType;
 import ai.andalus.pinisi.api.UriContent;
+import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.MultimodalEmbeddingProvider;
 
 import java.util.ArrayList;
@@ -20,17 +21,19 @@ import java.util.Objects;
 import java.util.Set;
 
 /** Capability validation, bounded batching and response validation for multimodal embedding. */
-public final class MultimodalEmbeddingService {
+public final class MultimodalEmbeddingService implements EmbeddingExecutor {
     private final MultimodalEmbeddingProviderRegistry providers;
 
     public MultimodalEmbeddingService(MultimodalEmbeddingProviderRegistry providers) {
         this.providers = Objects.requireNonNull(providers, "providers");
     }
 
+    @Override
     public boolean supportsPair(String providerId, MediaType queryModality, MediaType documentModality) {
         return providers.supportsPair(providerId, new ai.andalus.pinisi.api.EmbeddingPair(queryModality, documentModality));
     }
 
+    @Override
     public EmbeddingResponse embed(String providerId, EmbeddingRequest request) {
         Objects.requireNonNull(request, "request");
         MultimodalEmbeddingProvider provider = providers.require(providerId);
