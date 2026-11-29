@@ -27,7 +27,7 @@ public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
         var collection = context.collection();
 
         validateCapabilities(context, request);
-        var embedded = context.embeddings().embed(context.providerId(), new EmbeddingRequest(
+        var embedded = context.requireEmbeddings().embed(context.requireProviderId(), new EmbeddingRequest(
                 request.inputs(), collection.definition().embeddingSpace().id(), Map.of()));
 
         Map<String, EmbeddingVector> queryVectors = new HashMap<>();
@@ -59,7 +59,7 @@ public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
         Map<String, SearchResult> fused = new HashMap<>();
         for (MediaType target : request.targetModalities()) {
             for (var input : request.inputs()) {
-                var matches = context.vectors().search(collection, queryVectors.get(input.id()), target,
+                var matches = context.requireVectors().search(collection, queryVectors.get(input.id()), target,
                         request.metadataFilters(), 0, candidateLimit);
                 for (var match : matches) {
                     var asset = match.record().asset();
@@ -83,7 +83,7 @@ public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
             }
             for (var input : request.inputs()) {
                 MediaType source = input.content().mediaType();
-                if (!context.embeddings().supportsPair(context.providerId(), source, target)) {
+                if (!context.requireEmbeddings().supportsPair(context.requireProviderId(), source, target)) {
                     throw new IllegalArgumentException("Embedding provider " + context.providerId()
                             + " does not support " + source + "-to-" + target + " retrieval");
                 }
