@@ -8,6 +8,7 @@ import ai.andalus.pinisi.api.SearchRequest;
 import ai.andalus.pinisi.api.SearchResult;
 import ai.andalus.pinisi.api.TextContent;
 import ai.andalus.pinisi.spi.EmbeddingExecutor;
+import ai.andalus.pinisi.spi.LexicalIndex;
 import ai.andalus.pinisi.spi.RetrievalContext;
 import ai.andalus.pinisi.spi.RetrievalStrategy;
 import ai.andalus.pinisi.spi.VectorStore;
@@ -21,29 +22,50 @@ import java.util.Set;
  * dispatch live here; ranking and candidate execution belong to strategies.
  */
 public final class VectorSearchService {
-    private final String providerId;
     private final CollectionCatalog collections;
+    private final String providerId;
     private final EmbeddingExecutor embeddings;
     private final VectorStore vectors;
+    private final LexicalIndex lexicalIndex;
     private final RetrievalStrategy strategy;
 
     /** Backward-compatible constructor using the built-in dense strategy. */
     public VectorSearchService(String providerId, CollectionCatalog collections,
                                MultimodalEmbeddingService embeddings, VectorStore vectors) {
-        this(providerId, collections, embeddings, vectors, new DenseVectorRetrievalStrategy());
+        this(providerId, collections, embeddings, vectors, null, new DenseVectorRetrievalStrategy());
     }
 
-    /** Allows applications to supply an alternative retrieval strategy. */
+    /** Backward-compatible constructor for explicitly selected dense strategies. */
     public VectorSearchService(String providerId, CollectionCatalog collections,
                                EmbeddingExecutor embeddings, VectorStore vectors,
                                RetrievalStrategy strategy) {
-        if (providerId == null || providerId.isBlank()) {
-            throw new IllegalArgumentException("providerId must not be blank");
+        this(providerId, collections, embeddings, vectors, null, strategy);
+    }
+
+    /** Constructor for a lexical-only deployment; no embedding provider is required. */
+    public VectorSearchService(CollectionCatalog collections, LexicalIndex lexicalIndex,
+                               RetrievalStrategy strategy) {
+        this(null, collections, null, null, lexicalIndex, strategy);
+    }
+
+    /** Constructor for dense, lexical, or hybrid strategies with their required resources. */
+    public VectorSearchService(String providerId, CollectionCatalog collections,
+                               EmbeddingExecutor embeddings, VectorStore vectors,
+                               LexicalIndex lexicalIndex, RetrievalStrategy strategy) {
+        this.collections = Objects.requireNonNull(collections, "collections");
+        if ((embeddings == null) != (vectors == null)) {
+            throw new IllegalArgumentException("embeddings and vectors must be supplied together");
+        }
+        if (embeddings != null && (providerId == null || providerId.isBlank())) {
+            throw new IllegalArgumentException("providerId must not be blank when dense resources are supplied");
+        }
+        if (embeddings == null && lexicalIndex == null) {
+            throw new IllegalArgumentException("at least one retrieval resource must be supplied");
         }
         this.providerId = providerId;
-        this.collections = Objects.requireNonNull(collections, "collections");
-        this.embeddings = Objects.requireNonNull(embeddings, "embeddings");
-        this.vectors = Objects.requireNonNull(vectors, "vectors");
+        this.embeddings = embeddings;
+        this.vectors = vectors;
+        this.lexicalIndex = lexicalIndex;
         this.strategy = Objects.requireNonNull(strategy, "strategy");
         if (strategy.id() == null || strategy.id().isBlank()) {
             throw new IllegalArgumentException("strategy id must not be blank");
@@ -63,7 +85,8 @@ public final class VectorSearchService {
         Objects.requireNonNull(request, "request");
         var collection = collections.find(request.collectionId())
                 .orElseThrow(() -> new CollectionNotFoundException(request.collectionId()));
-        return strategy.retrieve(new RetrievalContext(providerId, collection, request, embeddings, vectors));
+        return strategy.retrieve(new RetrievalContext(providerId, collection, request,
+                embeddings, vectors, lexicalIndex));
     }
 
     /** Exposes the stable identifier of the configured retrieval algorithm. */
