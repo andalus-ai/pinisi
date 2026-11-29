@@ -17,7 +17,7 @@
 ## Strategies
 - Dense semantic retrieval for supported embedding spaces (implemented by `DenseVectorRetrievalStrategy`).
 - Lexical retrieval for exact terms, identifiers, transcripts and extracted text (implemented by `Bm25LexicalRetrievalStrategy` over the `LexicalIndex` SPI).
-- Hybrid retrieval combining dense and lexical candidates.
+- Hybrid retrieval combining dense and lexical candidates (implemented by `HybridRetrievalStrategy` with Reciprocal Rank Fusion).
 - Temporal retrieval for matching audio/video intervals.
 - Metadata filtering for structured constraints.
 - Optional reranking for improved precision.
@@ -25,7 +25,7 @@
 The initial BM25 implementation uses collection-scoped inverted postings and Okapi BM25. Query-side lexical retrieval currently accepts text inputs only; extracted text for documents, OCR, captions and audio/video transcripts is indexed against the parent asset modality. The in-memory implementation is a development/test baseline; durable providers implement the same `LexicalIndex` contract. BM25 scores are not probabilities and must not be directly compared with dense similarity scores.
 
 ## Fusion and scoring
-Start with a documented baseline such as Reciprocal Rank Fusion for combining independently ranked lists. Preserve per-strategy scores for diagnostics where useful. Do not present uncalibrated similarity values as probabilities. Rerankers must be optional and bounded by configured latency/cost.
+Hybrid retrieval uses rank-based Reciprocal Rank Fusion (RRF), never direct comparison of dense similarity and BM25 scores. The fused `SearchResult.score` is an RRF score, not a probability or component similarity. See [Hybrid Retrieval](HYBRID_RETRIEVAL.md) for candidate-window, pagination and tie-breaking semantics. Preserve per-strategy scores for diagnostics where useful. Rerankers must be optional and bounded by configured latency/cost.
 
 ## Cross-modal rules
 Cross-modal retrieval is provider-capability-driven. A shared embedding space may enable text-to-image or text-to-audio retrieval, but Pinisi must not assume all modalities share a compatible space. If no compatible path exists, return a clear unsupported-pairing error rather than silently falling back to unrelated vectors.
