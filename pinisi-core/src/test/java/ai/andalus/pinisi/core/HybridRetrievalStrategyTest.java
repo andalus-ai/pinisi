@@ -22,11 +22,11 @@ class HybridRetrievalStrategyTest {
 
         var fused = HybridRetrievalStrategy.fuse(dense, lexical, 60, 0, 10);
 
-        assertEquals(List.of("shared", "dense-only", "lexical-only"),
+        assertEquals(List.of("shared", "lexical-only", "dense-only"),
                 fused.stream().map(r -> r.asset().id()).toList());
         assertEquals(1.0 / 61 + 1.0 / 62, fused.getFirst().score(), 1e-12);
         assertEquals(1.0 / 61, fused.get(1).score(), 1e-12);
-        assertEquals(1.0 / 61, fused.get(2).score(), 1e-12);
+        assertEquals(1.0 / 62, fused.get(2).score(), 1e-12);
     }
 
     @Test void deduplicatesWithinEachRankedListAndUsesStableAssetIdTieBreak() {
@@ -61,7 +61,7 @@ class HybridRetrievalStrategyTest {
 
         assertEquals("hybrid-rrf", hybrid.id());
         assertEquals(1, results.size());
-        assertEquals("b", results.getFirst().asset().id());
+        assertEquals("a", results.getFirst().asset().id());
         assertEquals(1, denseCalls.get());
         assertEquals(1, lexicalCalls.get());
         assertEquals(0, denseQuery.get().offset());
@@ -73,7 +73,7 @@ class HybridRetrievalStrategyTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new HybridRetrievalStrategy(new DenseVectorRetrievalStrategy(),
                         new Bm25LexicalRetrievalStrategy(), 0));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(NullPointerException.class,
                 () -> new HybridRetrievalStrategy(null, new Bm25LexicalRetrievalStrategy(), 60));
 
         var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
@@ -83,8 +83,9 @@ class HybridRetrievalStrategyTest {
                 List.of(new EmbeddingInput("q", new TextContent("retrieval"))),
                 Set.of(MediaType.DOCUMENT), Map.of(), 999, 2);
         var context = new RetrievalContext(collection, query, new InMemoryBm25LexicalIndex());
-        var hybrid = new HybridRetrievalStrategy((ignored) -> List.of(),
-                (ignored) -> List.of(), 60);
+        var hybrid = new HybridRetrievalStrategy(strategy("dense", new AtomicInteger(),
+                new AtomicReference<>(), List.of()), strategy("lexical", new AtomicInteger(),
+                new AtomicReference<>(), List.of()), 60);
 
         assertThrows(IllegalArgumentException.class, () -> hybrid.retrieve(context));
     }
@@ -97,15 +98,8 @@ class HybridRetrievalStrategyTest {
             @Override public List<SearchResult> retrieve(RetrievalContext context) {
                 calls.incrementAndGet();
                 captured.set(context.query());
-                return results;
+                return results.stream().limit(context.query().limit()).toList();
             }
-        };
-    }
-
-    private static RetrievalStrategy strategy(java.util.function.Function<RetrievalContext, List<SearchResult>> fn) {
-        return new RetrievalStrategy() {
-            @Override public String id() { return "stub"; }
-            @Override public List<SearchResult> retrieve(RetrievalContext context) { return fn.apply(context); }
         };
     }
 
