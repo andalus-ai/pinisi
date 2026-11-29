@@ -4,20 +4,60 @@ import ai.andalus.pinisi.api.CollectionDescriptor;
 import ai.andalus.pinisi.api.SearchQuery;
 import java.util.Objects;
 
-/** Immutable dependencies and request context supplied to a retrieval strategy. */
+/**
+ * Immutable request context and strategy-specific resources.
+ * Dense-only deployments provide embeddings and vectors; lexical-only
+ * deployments provide a lexical index; hybrid strategies may receive all.
+ */
 public record RetrievalContext(
         String providerId,
         CollectionDescriptor collection,
         SearchQuery query,
         EmbeddingExecutor embeddings,
-        VectorStore vectors) {
+        VectorStore vectors,
+        LexicalIndex lexicalIndex) {
     public RetrievalContext {
-        if (providerId == null || providerId.isBlank()) {
-            throw new IllegalArgumentException("providerId must not be blank");
-        }
         Objects.requireNonNull(collection, "collection");
         Objects.requireNonNull(query, "query");
-        Objects.requireNonNull(embeddings, "embeddings");
-        Objects.requireNonNull(vectors, "vectors");
+        if ((embeddings == null) != (vectors == null)) {
+            throw new IllegalArgumentException("embeddings and vectors must be supplied together");
+        }
+        if (embeddings != null && (providerId == null || providerId.isBlank())) {
+            throw new IllegalArgumentException("providerId must not be blank when dense resources are supplied");
+        }
+        if (embeddings == null && lexicalIndex == null) {
+            throw new IllegalArgumentException("at least one retrieval resource must be supplied");
+        }
+    }
+
+    /** Backward-compatible dense context constructor. */
+    public RetrievalContext(String providerId, CollectionDescriptor collection, SearchQuery query,
+                            EmbeddingExecutor embeddings, VectorStore vectors) {
+        this(providerId, collection, query, embeddings, vectors, null);
+    }
+
+    /** Context for a lexical-only strategy; no embedding runtime is required. */
+    public RetrievalContext(CollectionDescriptor collection, SearchQuery query, LexicalIndex lexicalIndex) {
+        this(null, collection, query, null, null, Objects.requireNonNull(lexicalIndex, "lexicalIndex"));
+    }
+
+    public String requireProviderId() {
+        if (providerId == null) throw new IllegalStateException("This retrieval context has no embedding provider");
+        return providerId;
+    }
+
+    public EmbeddingExecutor requireEmbeddings() {
+        if (embeddings == null) throw new IllegalStateException("This retrieval context has no embedding executor");
+        return embeddings;
+    }
+
+    public VectorStore requireVectors() {
+        if (vectors == null) throw new IllegalStateException("This retrieval context has no vector store");
+        return vectors;
+    }
+
+    public LexicalIndex requireLexicalIndex() {
+        if (lexicalIndex == null) throw new IllegalStateException("This retrieval context has no lexical index");
+        return lexicalIndex;
     }
 }
