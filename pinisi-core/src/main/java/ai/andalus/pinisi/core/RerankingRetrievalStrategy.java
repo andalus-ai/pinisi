@@ -32,6 +32,12 @@ public final class RerankingRetrievalStrategy implements RetrievalStrategy {
         if (delegate == reranker) {
             throw new IllegalArgumentException("retrieval strategy and reranker must be distinct components");
         }
+        if (delegate.id() == null || delegate.id().isBlank()) {
+            throw new IllegalArgumentException("retrieval strategy id must not be blank");
+        }
+        if (reranker.id() == null || reranker.id().isBlank()) {
+            throw new IllegalArgumentException("reranker id must not be blank");
+        }
         if (candidateLimit < 1 || candidateLimit > MAX_CANDIDATE_LIMIT) {
             throw new IllegalArgumentException("candidateLimit must be between 1 and " + MAX_CANDIDATE_LIMIT);
         }
@@ -54,6 +60,10 @@ public final class RerankingRetrievalStrategy implements RetrievalStrategy {
                 candidateQuery, context.embeddings(), context.vectors(), context.lexicalIndex());
 
         List<SearchResult> candidates = List.copyOf(delegate.retrieve(candidateContext));
+        if (candidates.size() > window) {
+            throw new IllegalStateException("retrieval strategy returned " + candidates.size()
+                    + " candidates for a requested window of " + window);
+        }
         if (candidates.isEmpty()) return List.of();
 
         List<SearchResult> reranked = Objects.requireNonNull(
@@ -63,10 +73,10 @@ public final class RerankingRetrievalStrategy implements RetrievalStrategy {
     }
 
     private static void validatePermutation(List<SearchResult> candidates, List<SearchResult> reranked) {
-        Set<String> expected = new HashSet<>();
+        java.util.Map<String, ai.andalus.pinisi.api.Asset> expected = new java.util.HashMap<>();
         for (SearchResult candidate : candidates) {
             Objects.requireNonNull(candidate, "retrieval strategy returned a null candidate");
-            if (!expected.add(candidate.asset().id())) {
+            if (expected.putIfAbsent(candidate.asset().id(), candidate.asset()) != null) {
                 throw new IllegalStateException("retrieval strategy returned duplicate asset "
                         + candidate.asset().id());
             }
@@ -75,15 +85,20 @@ public final class RerankingRetrievalStrategy implements RetrievalStrategy {
         Set<String> actual = new HashSet<>();
         for (SearchResult result : reranked) {
             Objects.requireNonNull(result, "reranker returned a null result");
-            if (!actual.add(result.asset().id())) {
-                throw new IllegalStateException("reranker returned duplicate asset " + result.asset().id());
+            String assetId = result.asset().id();
+            if (!actual.add(assetId)) {
+                throw new IllegalStateException("reranker returned duplicate asset " + assetId);
             }
-            if (!expected.contains(result.asset().id())) {
-                throw new IllegalStateException("reranker introduced an unknown asset " + result.asset().id());
+            ai.andalus.pinisi.api.Asset original = expected.get(assetId);
+            if (original == null) {
+                throw new IllegalStateException("reranker introduced an unknown asset " + assetId);
+            }
+            if (!original.equals(result.asset())) {
+                throw new IllegalStateException("reranker must preserve the original asset for " + assetId);
             }
         }
-        if (!actual.equals(expected)) {
-            Set<String> missing = new HashSet<>(expected);
+        if (!actual.equals(expected.keySet())) {
+            Set<String> missing = new HashSet<>(expected.keySet());
             missing.removeAll(actual);
             throw new IllegalStateException("reranker must preserve every candidate; missing assets: " + missing);
         }
