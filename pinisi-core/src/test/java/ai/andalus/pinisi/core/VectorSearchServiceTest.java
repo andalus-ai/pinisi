@@ -2,17 +2,48 @@ package ai.andalus.pinisi.core;
 
 import ai.andalus.pinisi.api.*;
 import ai.andalus.pinisi.spi.MultimodalEmbeddingProvider;
+import ai.andalus.pinisi.spi.RetrievalContext;
+import ai.andalus.pinisi.spi.RetrievalStrategy;
 import org.junit.jupiter.api.Test;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VectorSearchServiceTest {
     private static final EmbeddingSpace SPACE =
             new EmbeddingSpace("shared-v1", "test-provider", "multimodal", "1", 3, "cosine");
+
+    @Test void delegatesToInjectedStrategyWithResolvedCollectionAndDependencies() {
+        var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
+        var collection = catalog.create(new CollectionDefinition("photos", "Photos", "",
+                SPACE, Set.of(MediaType.IMAGE), Map.of()));
+        var provider = new TestEmbeddingProvider(Set.of());
+        var embeddings = new MultimodalEmbeddingService(
+                new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        var captured = new AtomicReference<RetrievalContext>();
+        RetrievalStrategy strategy = new RetrievalStrategy() {
+            @Override public String id() { return "test-strategy"; }
+            @Override public List<SearchResult> retrieve(RetrievalContext context) {
+                captured.set(context);
+                return List.of();
+            }
+        };
+        var service = new VectorSearchService(provider.id(), catalog, embeddings,
+                new InMemoryVectorStore(), strategy);
+        var query = new SearchQuery("photos",
+                List.of(new EmbeddingInput("text", new TextContent("red car"))),
+                Set.of(MediaType.IMAGE), 5);
+
+        assertTrue(service.search(query).isEmpty());
+        assertEquals("test-strategy", service.strategyId());
+        assertSame(collection, captured.get().collection());
+        assertSame(query, captured.get().query());
+        assertSame(embeddings, captured.get().embeddings());
+    }
 
     @Test void executesTextToImageSearchWithinCanonicalCollectionSpace() {
         var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
