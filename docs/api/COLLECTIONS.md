@@ -1,25 +1,53 @@
-# Collections
+# Collection lifecycle
 
-A collection is Pinisi's logical isolation boundary for indexed content and its search configuration.
+Collections are isolated namespaces with one configured embedding space in the
+current milestone. Their definitions are managed through `CollectionCatalog`.
 
-## Definition
+## Safe, restartable deletion
 
-A collection definition includes a stable collection ID and display name, description and application metadata, the embedding space used by its vector index, and the modalities accepted for indexing.
+Applications should use `DefaultCollectionLifecycleCoordinator` for deletion
+rather than calling `CollectionCatalog.delete` directly. The coordinator
+cleans each registered `CollectionDataStore` before removing the catalog entry.
+Vector, lexical, metadata, and asset stores can participate without the catalog
+depending on their implementations.
 
-Collection IDs are opaque application identifiers; they are not derived from filenames or source paths.
+Inject a `CollectionDeletionJournal` into the coordinator. The
+`FileCollectionDeletionJournal` persists operation state and per-store
+checkpoints under an application-managed directory. Keep this directory on
+durable storage and include it in backup/recovery procedures. Applications may
+provide a database-backed journal through the same SPI.
 
-## Embedding-space policy
+The coordinator records an operation before cleanup, checkpoints each store,
+and marks it complete only after the catalog entry is removed. Call
+`resumePendingDeletions()` during startup or worker recovery to continue
+incomplete operations. Completed records are retained for audit; journal
+retention/compaction is an operational policy.
 
-A collection's vector index is bound to one explicit embedding-space identity. Vectors from another provider/model/revision, dimension or metric must not be silently mixed into that index. Multimodal vectors may have different input modalities while sharing the same embedding space, provided the embedding provider declares the relevant query/document modality pair.
+## Tombstone visibility
 
-Changing a collection's embedding space is not an ordinary metadata update. It requires an explicit reconfiguration/reindex operation so existing vectors are not compared with incompatible vectors. The initial catalog rejects such changes through CollectionReconfigurationRequiredException.
+Use `DeletionAwareCollectionCatalog` as the catalog view at application and
+search read boundaries, and share the same journal instance/configuration with
+the lifecycle coordinator. The coordinator writes a pending tombstone before
+it begins deleting store data. The decorator then hides that collection from
+`find` and `list` until the journal marks deletion `COMPLETED`. It also
+rejects create/update attempts for the same ID while deletion is pending.
+Unrelated collections remain visible.
 
-Applications that need independent model spaces should create separate collections in this milestone. A future named-vector/index-profile abstraction can allow multiple spaces inside one collection without weakening compatibility checks.
+The decorator is a visibility boundary, not a replacement for the lifecycle
+coordinator. Direct calls to the underlying catalog or direct data-store
+queries bypass it. Route search resolution through the deletion-aware view and
+do not expose raw store search results without checking collection visibility.
+A completed tombstone remains in the journal for audit but does not block
+intentional reuse of the collection ID.
 
-## Lifecycle
+A store's `deleteCollection` operation must be idempotent and atomic within
+that store. Recovery provides at-least-once execution: a process can stop after
+a store deletion but before its checkpoint is committed, so that store may be
+called again. The journal serializes its own writes and uses revision-based
+compare-and-set, but it does not make external store mutations a distributed
+transaction or provide exactly-once execution.
 
-CollectionCatalog provides create, find, list, update and delete operations. The SPI CollectionStore persists immutable descriptors and must implement atomic create semantics. The core DefaultCollectionCatalog owns validation and lifecycle policy; storage implementations own persistence.
-
-InMemoryCollectionStore is suitable for tests and embedded ephemeral use. It is not durable and is not intended for multi-process deployments.
-
-Deleting a collection currently removes its catalog definition only. A persistent implementation must coordinate deletion of dependent vector, lexical and asset records; the full cascade/deletion-job contract will be introduced with the durable index lifecycle rather than hidden inside this in-memory store.
+If cleanup fails, the journal records the failed component and completed stores.
+The catalog entry remains until all data stores have completed. Direct catalog
+deletion remains available for low-level metadata administration and tests, but
+bypasses index and asset cleanup.
