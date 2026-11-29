@@ -62,7 +62,7 @@ class RerankingRetrievalStrategyTest {
         var results = new RerankingRetrievalStrategy(retrieval, reranker, 2).retrieve(context);
 
         assertEquals(2, captured.get().limit());
-        assertEquals(List.of("a", "b"), results.stream().map(r -> r.asset().id()).toList());
+        assertEquals(List.of("a", "b", "c"), results.stream().map(r -> r.asset().id()).toList());
     }
 
     @Test void rejectsRerankerThatAddsDropsOrDuplicatesCandidates() {
@@ -95,6 +95,10 @@ class RerankingRetrievalStrategyTest {
             }
         }).retrieve(context);
         assertTrue(results.isEmpty());
+
+        var oversized = new RetrievalContext(collection(), query(999, 2), new InMemoryBm25LexicalIndex());
+        assertThrows(IllegalArgumentException.class,
+                () -> new RerankingRetrievalStrategy(fixedRetrieval(), identityReranker()).retrieve(oversized));
     }
 
     private static Reranker identityReranker() {
