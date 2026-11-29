@@ -11,8 +11,11 @@
 8. Aggregate segment hits into asset-level results when requested.
 9. Return stable result metadata, positions, scores and pagination information.
 
+## Strategy boundary
+`VectorSearchService` resolves the collection and delegates execution through the `RetrievalStrategy` SPI. Strategies receive an immutable `RetrievalContext` containing the resolved collection, typed query, validated embedding executor and vector-store SPI. The core module currently supplies `DenseVectorRetrievalStrategy`; applications can inject another strategy without replacing collection resolution or changing the public search request contract. Keep candidate retrieval, ranking and pagination inside the selected strategy rather than growing the service into a god class.
+
 ## Strategies
-- Dense semantic retrieval for supported embedding spaces.
+- Dense semantic retrieval for supported embedding spaces (implemented by `DenseVectorRetrievalStrategy`).
 - Lexical retrieval for exact terms, identifiers, transcripts and extracted text.
 - Hybrid retrieval combining dense and lexical candidates.
 - Temporal retrieval for matching audio/video intervals.

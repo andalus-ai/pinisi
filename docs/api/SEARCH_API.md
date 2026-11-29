@@ -62,3 +62,16 @@ SearchQuery query = SearchQuery.builder()
 
 SearchResponse response = engine.search(query);
 ```
+
+
+## Implemented text-to-vector execution
+
+`VectorSearchService` is the first concrete retrieval execution boundary. It resolves the collection through the configured catalog, validates that the requested target modality is indexed, checks the provider's declared query/document modality pair, embeds the text query into the collection's canonical embedding space, and invokes the vector store with an explicit target-modality filter.
+
+The vector-store SPI exposes a modality-filtered search overload. Implementations should filter before ranking and limiting; the compatibility default filters the legacy search result and may be more expensive. The in-memory implementation applies the filter before ranking. Deletion-aware stores preserve the same collection visibility check for both search forms.
+
+The next query-model increment adds typed multi-input queries, multiple target modalities, exact metadata filters and offset pagination. Results from each query-input/target-modality path are fused by retaining the highest score per asset, then sorted by descending score and stable asset ID. This is a deterministic baseline, not a calibrated probabilistic fusion method.
+
+The in-memory vector store applies modality and metadata predicates before ranking and pagination. The SPI compatibility fallback may need to scan a large candidate set and is not suitable as a high-performance backend implementation. Production stores should override the filtered search overload.
+
+Hybrid/lexical retrieval, segment-aware results, cursor pagination, reranking, authorization predicates and calibrated score fusion remain future increments.
