@@ -17,7 +17,8 @@ The `Reranker` SPI is intentionally provider-neutral. A model-backed implementat
 
 - The decorator requests candidates with offset zero and a bounded limit.
 - The candidate limit defaults to 100 and is configurable from 1 through 1,000.
-- The effective candidate window is the smaller of the configured limit and the caller's `offset + limit`.
+- The effective candidate window is the larger of the configured limit and the caller's `offset + limit`, so a small configured window never truncates the requested page.
+- The effective window may not exceed 1,000 candidates; oversized requests fail explicitly.
 - Reranking runs before the caller's original pagination is applied.
 - The reranker must return every candidate exactly once. It may reorder and replace scores, but it may not add, drop, or duplicate assets.
 - If retrieval returns no candidates, the reranker is not invoked.
