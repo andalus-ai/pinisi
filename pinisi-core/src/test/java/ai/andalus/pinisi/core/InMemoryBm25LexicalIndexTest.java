@@ -78,6 +78,16 @@ class InMemoryBm25LexicalIndexTest {
         assertThrows(IllegalArgumentException.class, () -> new InMemoryBm25LexicalIndex(1.2, 1.1));
     }
 
+    @Test void validatesBatchBeforePublishingAnyLexicalDocument() {
+        var collection = collection("docs", Set.of(MediaType.DOCUMENT));
+        var index = new InMemoryBm25LexicalIndex();
+        var valid = document("valid", MediaType.DOCUMENT, "pinisi search");
+        var invalid = document("wrong", "other", MediaType.DOCUMENT, "other collection");
+
+        assertThrows(IllegalArgumentException.class, () -> index.upsertAll(collection, List.of(valid, invalid)));
+        assertEquals(0, index.count("docs"));
+    }
+
     @Test void lexicalOnlySearchServiceNeedsNoEmbeddingProviderOrVectorStore() {
         var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
         var collection = catalog.create(new CollectionDefinition("docs", "Docs", "",
