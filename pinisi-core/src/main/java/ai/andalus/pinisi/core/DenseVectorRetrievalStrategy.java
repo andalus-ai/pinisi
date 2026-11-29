@@ -84,7 +84,7 @@ public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
             for (var input : request.inputs()) {
                 MediaType source = input.content().mediaType();
                 if (!context.requireEmbeddings().supportsPair(context.requireProviderId(), source, target)) {
-                    throw new IllegalArgumentException("Embedding provider " + context.providerId()
+                    throw new IllegalArgumentException("Embedding provider " + context.requireProviderId()
                             + " does not support " + source + "-to-" + target + " retrieval");
                 }
             }
