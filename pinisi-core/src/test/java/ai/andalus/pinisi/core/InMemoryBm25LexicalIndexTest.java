@@ -1,8 +1,6 @@
 package ai.andalus.pinisi.core;
 
 import ai.andalus.pinisi.api.*;
-import ai.andalus.pinisi.spi.EmbeddingExecutor;
-import ai.andalus.pinisi.spi.RetrievalContext;
 import org.junit.jupiter.api.Test;
 import java.net.URI;
 import java.util.List;
@@ -80,28 +78,24 @@ class InMemoryBm25LexicalIndexTest {
         assertThrows(IllegalArgumentException.class, () -> new InMemoryBm25LexicalIndex(1.2, 1.1));
     }
 
-    @Test void lexicalStrategyFusesMultipleTextInputsAndPaginatesDeterministically() {
-        var collection = collection("docs", Set.of(MediaType.DOCUMENT));
+    @Test void lexicalOnlySearchServiceNeedsNoEmbeddingProviderOrVectorStore() {
+        var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
+        var collection = catalog.create(new CollectionDefinition("docs", "Docs", "",
+                SPACE, Set.of(MediaType.DOCUMENT), Map.of()));
         var index = new InMemoryBm25LexicalIndex();
         index.upsertAll(collection, List.of(
                 document("a", MediaType.DOCUMENT, "java virtual machine"),
                 document("b", MediaType.DOCUMENT, "java search retrieval"),
                 document("c", MediaType.DOCUMENT, "retrieval search engine")));
-        EmbeddingExecutor embeddings = new EmbeddingExecutor() {
-            @Override public boolean supportsPair(String providerId, MediaType query, MediaType target) { return true; }
-            @Override public EmbeddingResponse embed(String providerId, EmbeddingRequest request) {
-                throw new AssertionError("BM25 must not invoke embedding");
-            }
-        };
-        var context = new RetrievalContext("unused", collection,
-                new SearchQuery("docs", List.of(
-                        new EmbeddingInput("q1", new TextContent("java")),
-                        new EmbeddingInput("q2", new TextContent("retrieval"))),
-                        Set.of(MediaType.DOCUMENT), Map.of(), 1, 1),
-                embeddings, new InMemoryVectorStore());
+        var service = new VectorSearchService(catalog, index, new Bm25LexicalRetrievalStrategy());
+        var query = new SearchQuery("docs", List.of(
+                new EmbeddingInput("q1", new TextContent("java")),
+                new EmbeddingInput("q2", new TextContent("retrieval"))),
+                Set.of(MediaType.DOCUMENT), Map.of(), 1, 1);
 
-        var results = new Bm25LexicalRetrievalStrategy(index).retrieve(context);
+        var results = service.search(query);
 
+        assertEquals("lexical-bm25", service.strategyId());
         assertEquals(1, results.size());
         assertEquals("b", results.getFirst().asset().id());
     }
