@@ -1,0 +1,133 @@
+package ai.andalus.pinisi.core;
+
+import ai.andalus.pinisi.api.*;
+import ai.andalus.pinisi.spi.EmbeddingExecutor;
+import ai.andalus.pinisi.spi.RetrievalContext;
+import org.junit.jupiter.api.Test;
+import java.net.URI;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import static org.junit.jupiter.api.Assertions.*;
+
+class InMemoryBm25LexicalIndexTest {
+    private static final EmbeddingSpace SPACE =
+            new EmbeddingSpace("lexical-test", "test", "test-model", "1", 3, "cosine");
+
+    @Test void ranksRareTermsAndRepeatedTermsUsingBm25() {
+        var collection = collection("docs", Set.of(MediaType.DOCUMENT));
+        var index = new InMemoryBm25LexicalIndex();
+        index.upsertAll(collection, List.of(
+                document("common", MediaType.DOCUMENT, "car road road road"),
+                document("rare", MediaType.DOCUMENT, "quasar telescope"),
+                document("mixed", MediaType.DOCUMENT, "car quasar telescope")));
+
+        var results = index.search(collection, "quasar telescope", Set.of(MediaType.DOCUMENT),
+                Map.of(), 0, 10);
+
+        assertEquals(List.of("rare", "mixed"), results.stream()
+                .map(match -> match.document().asset().id()).toList());
+        assertTrue(results.getFirst().score() > 0);
+    }
+
+    @Test void filtersByAssetOrDocumentMetadataBeforePagination() {
+        var collection = collection("docs", Set.of(MediaType.DOCUMENT, MediaType.VIDEO));
+        var index = new InMemoryBm25LexicalIndex();
+        index.upsertAll(collection, List.of(
+                document("a", MediaType.DOCUMENT, "java retrieval", Map.of("year", "2024"), Map.of()),
+                document("b", MediaType.DOCUMENT, "java retrieval", Map.of(), Map.of("year", "2024")),
+                document("c", MediaType.VIDEO, "java retrieval", Map.of("year", "2024"), Map.of())));
+
+        var results = index.search(collection, "java retrieval", Set.of(MediaType.DOCUMENT),
+                Map.of("year", "2024"), 1, 1);
+
+        assertEquals(1, results.size());
+        assertEquals("b", results.getFirst().document().asset().id());
+    }
+
+    @Test void updatesDocumentsWithoutLeavingStalePostingsAndDeletesIdempotently() {
+        var collection = collection("docs", Set.of(MediaType.DOCUMENT));
+        var index = new InMemoryBm25LexicalIndex();
+        index.upsert(collection, document("one", MediaType.DOCUMENT, "old token"));
+        index.upsert(collection, document("one", MediaType.DOCUMENT, "new token"));
+
+        assertTrue(index.search(collection, "old", Set.of(MediaType.DOCUMENT), Map.of(), 0, 10).isEmpty());
+        assertEquals(1, index.search(collection, "new", Set.of(MediaType.DOCUMENT), Map.of(), 0, 10).size());
+        assertTrue(index.delete("docs", "one"));
+        assertFalse(index.delete("docs", "one"));
+        assertEquals(0, index.count("docs"));
+    }
+
+    @Test void isolatesCollectionsAndParticipatesInCollectionCleanup() {
+        var first = collection("first", Set.of(MediaType.DOCUMENT));
+        var second = collection("second", Set.of(MediaType.DOCUMENT));
+        var index = new InMemoryBm25LexicalIndex();
+        index.upsert(first, document("one", "first", MediaType.DOCUMENT, "pinisi search"));
+        index.upsert(second, document("two", "second", MediaType.DOCUMENT, "pinisi search"));
+
+        assertEquals(1, index.search(first, "pinisi", Set.of(MediaType.DOCUMENT), Map.of(), 0, 10).size());
+        assertEquals(1, index.deleteCollection("first"));
+        assertEquals(0, index.count("first"));
+        assertEquals(1, index.count("second"));
+    }
+
+    @Test void rejectsDocumentsOutsideCollectionAndInvalidBm25Parameters() {
+        var collection = collection("docs", Set.of(MediaType.DOCUMENT));
+        var index = new InMemoryBm25LexicalIndex();
+        assertThrows(IllegalArgumentException.class,
+                () -> index.upsert(collection, document("wrong", "other", MediaType.DOCUMENT, "text")));
+        assertThrows(IllegalArgumentException.class, () -> new InMemoryBm25LexicalIndex(0, 0.75));
+        assertThrows(IllegalArgumentException.class, () -> new InMemoryBm25LexicalIndex(1.2, 1.1));
+    }
+
+    @Test void lexicalStrategyFusesMultipleTextInputsAndPaginatesDeterministically() {
+        var collection = collection("docs", Set.of(MediaType.DOCUMENT));
+        var index = new InMemoryBm25LexicalIndex();
+        index.upsertAll(collection, List.of(
+                document("a", MediaType.DOCUMENT, "java virtual machine"),
+                document("b", MediaType.DOCUMENT, "java search retrieval"),
+                document("c", MediaType.DOCUMENT, "retrieval search engine")));
+        EmbeddingExecutor embeddings = new EmbeddingExecutor() {
+            @Override public boolean supportsPair(String providerId, MediaType query, MediaType target) { return true; }
+            @Override public EmbeddingResponse embed(String providerId, EmbeddingRequest request) {
+                throw new AssertionError("BM25 must not invoke embedding");
+            }
+        };
+        var context = new RetrievalContext("unused", collection,
+                new SearchQuery("docs", List.of(
+                        new EmbeddingInput("q1", new TextContent("java")),
+                        new EmbeddingInput("q2", new TextContent("retrieval"))),
+                        Set.of(MediaType.DOCUMENT), Map.of(), 1, 1),
+                embeddings, new InMemoryVectorStore());
+
+        var results = new Bm25LexicalRetrievalStrategy(index).retrieve(context);
+
+        assertEquals(1, results.size());
+        assertEquals("b", results.getFirst().asset().id());
+    }
+
+    private static CollectionDescriptor collection(String id, Set<MediaType> modalities) {
+        return new DefaultCollectionCatalog(new InMemoryCollectionStore()).create(
+                new CollectionDefinition(id, id, "", SPACE, modalities, Map.of()));
+    }
+
+    private static LexicalDocument document(String id, MediaType modality, String text) {
+        return document(id, "docs", modality, text, Map.of(), Map.of());
+    }
+
+    private static LexicalDocument document(String id, MediaType modality, String text,
+                                            Map<String, String> metadata, Map<String, String> assetMetadata) {
+        return document(id, "docs", modality, text, metadata, assetMetadata);
+    }
+
+    private static LexicalDocument document(String id, String collectionId, MediaType modality, String text) {
+        return document(id, collectionId, modality, text, Map.of(), Map.of());
+    }
+
+    private static LexicalDocument document(String id, String collectionId, MediaType modality, String text,
+                                            Map<String, String> metadata, Map<String, String> assetMetadata) {
+        var asset = new Asset(id, collectionId, "test", id, modality,
+                URI.create("file:///tmp/" + id), assetMetadata);
+        return new LexicalDocument(id, asset, text, metadata);
+    }
+}
