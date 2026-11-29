@@ -5,7 +5,6 @@ import ai.andalus.pinisi.api.LexicalMatch;
 import ai.andalus.pinisi.api.SearchQuery;
 import ai.andalus.pinisi.api.SearchResult;
 import ai.andalus.pinisi.api.TextContent;
-import ai.andalus.pinisi.spi.LexicalIndex;
 import ai.andalus.pinisi.spi.RetrievalContext;
 import ai.andalus.pinisi.spi.RetrievalStrategy;
 import java.util.ArrayList;
@@ -13,16 +12,9 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /** Lexical retrieval strategy backed by a collection-scoped BM25 index. */
 public final class Bm25LexicalRetrievalStrategy implements RetrievalStrategy {
-    private final LexicalIndex index;
-
-    public Bm25LexicalRetrievalStrategy(LexicalIndex index) {
-        this.index = Objects.requireNonNull(index, "index");
-    }
-
     @Override
     public String id() {
         return "lexical-bm25";
@@ -32,6 +24,11 @@ public final class Bm25LexicalRetrievalStrategy implements RetrievalStrategy {
     public List<SearchResult> retrieve(RetrievalContext context) {
         SearchQuery query = context.query();
         List<String> texts = query.inputs().stream().map(Bm25LexicalRetrievalStrategy::requireTextQuery).toList();
+        var index = context.requireLexicalIndex();
+        if (!context.collection().definition().indexedModalities().containsAll(query.targetModalities())) {
+            throw new IllegalArgumentException("Query targets a modality not indexed by collection "
+                    + context.collection().id());
+        }
         int candidateLimit = Math.addExact(query.offset(), query.limit());
         Map<String, SearchResult> fused = new HashMap<>();
 
