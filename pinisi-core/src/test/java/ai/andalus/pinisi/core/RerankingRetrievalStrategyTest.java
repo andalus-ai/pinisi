@@ -25,14 +25,14 @@ class RerankingRetrievalStrategyTest {
             @Override public String id() { return "hybrid-rrf"; }
             @Override public List<SearchResult> retrieve(RetrievalContext candidateContext) {
                 captured.set(candidateContext.query());
-                return List.of(result("a", 0.03), result("b", 0.02), result("c", 0.01));
+                return List.of(result("a", 0.03), result("b", 0.02));
             }
         };
         Reranker reranker = new Reranker() {
             @Override public String id() { return "test-cross-encoder"; }
             @Override public List<SearchResult> rerank(RetrievalContext original, List<SearchResult> candidates) {
                 assertSame(query, original.query());
-                return List.of(result("c", 0.99), result("b", 0.8), result("a", 0.1));
+                return List.of(result("b", 0.99), result("a", 0.1));
             }
         };
 
@@ -41,7 +41,7 @@ class RerankingRetrievalStrategyTest {
 
         assertEquals("hybrid-rrf+rerank:test-cross-encoder", strategy.id());
         assertEquals(1, results.size());
-        assertEquals("b", results.getFirst().asset().id());
+        assertEquals("a", results.getFirst().asset().id());
         assertEquals(0, captured.get().offset());
         assertEquals(2, captured.get().limit());
     }
