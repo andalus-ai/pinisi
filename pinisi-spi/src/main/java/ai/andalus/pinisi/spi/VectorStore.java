@@ -37,7 +37,6 @@ public interface VectorStore extends CollectionDataStore {
         if (documentModality == null) throw new NullPointerException("documentModality");
         if (metadataFilters == null) throw new NullPointerException("metadataFilters");
         if (offset < 0 || limit < 1) throw new IllegalArgumentException("offset must be non-negative and limit positive");
-        int candidateCount = Math.addExact(offset, limit);
         return search(collection, query, Integer.MAX_VALUE).stream()
                 .filter(match -> match.record().embedding().modality() == documentModality)
                 .filter(match -> metadataFilters.entrySet().stream().allMatch(filter ->
