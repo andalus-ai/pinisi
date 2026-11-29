@@ -53,7 +53,12 @@ public final class RerankingRetrievalStrategy implements RetrievalStrategy {
     public List<SearchResult> retrieve(RetrievalContext context) {
         Objects.requireNonNull(context, "context");
         SearchQuery request = context.query();
-        int window = Math.min(candidateLimit, Math.addExact(request.offset(), request.limit()));
+        int requestedWindow = Math.addExact(request.offset(), request.limit());
+        int window = Math.max(candidateLimit, requestedWindow);
+        if (window > MAX_CANDIDATE_LIMIT) {
+            throw new IllegalArgumentException("Reranking candidate window must not exceed "
+                    + MAX_CANDIDATE_LIMIT + " (offset + limit and configured candidate limit)");
+        }
         SearchQuery candidateQuery = new SearchQuery(request.collectionId(), request.inputs(),
                 request.targetModalities(), request.metadataFilters(), 0, window);
         RetrievalContext candidateContext = new RetrievalContext(context.providerId(), context.collection(),
