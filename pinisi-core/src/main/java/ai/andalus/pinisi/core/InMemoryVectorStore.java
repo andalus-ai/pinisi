@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -41,21 +42,29 @@ public final class InMemoryVectorStore implements VectorStore {
 
     @Override
     public synchronized List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query, int limit) {
-        return searchInternal(collection, query, null, limit);
+        return searchInternal(collection, query, null, Map.of(), 0, limit);
     }
 
     @Override
     public synchronized List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
                                                   MediaType documentModality, int limit) {
         Objects.requireNonNull(documentModality, "documentModality");
-        return searchInternal(collection, query, documentModality, limit);
+        return searchInternal(collection, query, documentModality, Map.of(), 0, limit);
+    }
+
+    @Override
+    public synchronized List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
+            MediaType documentModality, java.util.Map<String, String> metadataFilters, int offset, int limit) {
+        Objects.requireNonNull(documentModality, "documentModality");
+        Objects.requireNonNull(metadataFilters, "metadataFilters");
+        return searchInternal(collection, query, documentModality, metadataFilters, offset, limit);
     }
 
     private List<VectorMatch> searchInternal(CollectionDescriptor collection, EmbeddingVector query,
-                                             MediaType documentModality, int limit) {
+            MediaType documentModality, java.util.Map<String, String> metadataFilters, int offset, int limit) {
         Objects.requireNonNull(collection, "collection");
         Objects.requireNonNull(query, "query");
-        if (limit < 0) throw new IllegalArgumentException("limit must not be negative");
+        if (offset < 0 || limit < 0) throw new IllegalArgumentException("offset and limit must not be negative");
         validateSpace(collection, query);
         if (limit == 0) return List.of();
         return records.entrySet().stream()
@@ -63,11 +72,14 @@ public final class InMemoryVectorStore implements VectorStore {
                 .map(entry -> entry.getValue())
                 .filter(record -> record.embedding().space().equals(collection.definition().embeddingSpace()))
                 .filter(record -> documentModality == null || record.embedding().modality() == documentModality)
+                .filter(record -> metadataFilters.entrySet().stream().allMatch(filter ->
+                        filter.getValue().equals(record.metadata().get(filter.getKey()))
+                        || filter.getValue().equals(record.asset().metadata().get(filter.getKey()))))
                 .map(record -> new VectorMatch(record, similarity(query, record.embedding(),
                         collection.definition().embeddingSpace().metric())))
                 .sorted(Comparator.comparingDouble(VectorMatch::score).reversed()
                         .thenComparing(match -> match.record().id()))
-                .limit(limit).toList();
+                .skip(offset).limit(limit).toList();
     }
 
     @Override public synchronized boolean delete(String collectionId, String vectorId) {
