@@ -110,7 +110,7 @@ class RerankingRetrievalStrategyTest {
         return new Reranker() {
             @Override public String id() { return "invalid-test"; }
             @Override public List<SearchResult> rerank(RetrievalContext context, List<SearchResult> candidates) {
-                return List.of(results);
+                return java.util.Arrays.stream(results).limit(context.query().limit()).toList();
             }
         };
     }
