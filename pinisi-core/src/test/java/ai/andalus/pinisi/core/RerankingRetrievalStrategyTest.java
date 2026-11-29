@@ -43,7 +43,7 @@ class RerankingRetrievalStrategyTest {
         assertEquals(1, results.size());
         assertEquals("a", results.getFirst().asset().id());
         assertEquals(0, captured.get().offset());
-        assertEquals(2, captured.get().limit());
+        assertEquals(3, captured.get().limit());
     }
 
     @Test void capsCandidateWindowAndAllowsSmallerConfiguredWindowThanPageRequest() {
