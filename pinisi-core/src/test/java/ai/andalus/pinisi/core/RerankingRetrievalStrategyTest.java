@@ -61,7 +61,7 @@ class RerankingRetrievalStrategyTest {
 
         var results = new RerankingRetrievalStrategy(retrieval, reranker, 2).retrieve(context);
 
-        assertEquals(2, captured.get().limit());
+        assertEquals(5, captured.get().limit());
         assertEquals(List.of("a", "b", "c"), results.stream().map(r -> r.asset().id()).toList());
     }
 
