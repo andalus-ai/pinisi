@@ -59,6 +59,37 @@ class VectorSearchServiceTest {
                 () -> service.search(new SearchRequest("missing", "query", 5, MediaType.IMAGE)));
     }
 
+    @Test void executesMultipleQueryModalitiesAndTargetModalitiesWithMetadataAndOffset() {
+        var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
+        var collection = catalog.create(new CollectionDefinition("photos", "Photos", "",
+                SPACE, Set.of(MediaType.IMAGE, MediaType.VIDEO), Map.of()));
+        var store = new InMemoryVectorStore();
+        store.upsert(collection, recordWithMetadata("image-a", MediaType.IMAGE, new float[]{1, 0, 0}, Map.of("year", "2024")));
+        store.upsert(collection, recordWithMetadata("image-b", MediaType.IMAGE, new float[]{0.9f, 0.1f, 0}, Map.of("year", "2024")));
+        store.upsert(collection, recordWithMetadata("video-c", MediaType.VIDEO, new float[]{0.8f, 0.2f, 0}, Map.of("year", "2023")));
+        var service = service(catalog, store, Set.of(
+                new EmbeddingPair(MediaType.TEXT, MediaType.IMAGE),
+                new EmbeddingPair(MediaType.IMAGE, MediaType.IMAGE),
+                new EmbeddingPair(MediaType.TEXT, MediaType.VIDEO),
+                new EmbeddingPair(MediaType.IMAGE, MediaType.VIDEO)));
+
+        var query = new SearchQuery("photos", List.of(
+                new EmbeddingInput("text", new TextContent("red car")),
+                new EmbeddingInput("image", new UriContent(MediaType.IMAGE, java.net.URI.create("file:///query.png"), "image/png"))),
+                Set.of(MediaType.IMAGE, MediaType.VIDEO), Map.of("year", "2024"), 1, 1);
+        var results = service.search(query);
+
+        assertEquals(1, results.size());
+        assertEquals("image-b", results.getFirst().asset().id());
+    }
+
+    private static VectorRecord recordWithMetadata(String id, MediaType modality, float[] values,
+                                                   Map<String, String> metadata) {
+        var asset = new Asset(id, "photos", "test", id, modality,
+                URI.create("file:///tmp/" + id), Map.of());
+        return new VectorRecord(id, asset, new EmbeddingVector(SPACE, modality, values), metadata);
+    }
+
     private static VectorSearchService service(CollectionCatalog catalog, InMemoryVectorStore store,
                                                Set<EmbeddingPair> pairs) {
         var provider = new TestEmbeddingProvider(pairs);
@@ -80,7 +111,7 @@ class VectorSearchServiceTest {
         @Override public String id() { return "test-provider"; }
         @Override public EmbeddingCapabilities capabilities() {
             return new EmbeddingCapabilities(id(), "multimodal", "1",
-                    Set.of(MediaType.TEXT), pairs, 16, false, false);
+                    Set.of(MediaType.TEXT, MediaType.IMAGE), pairs, 16, false, true);
         }
         @Override public EmbeddingResponse embed(EmbeddingRequest request) {
             return new EmbeddingResponse(request.inputs().stream()
