@@ -21,7 +21,7 @@ public abstract class VectorStoreContract {
     protected abstract VectorStore createVectorStore();
 
     @Test
-    void scopesRecordsAndCountsToTheirCollection() {
+    protected void scopesRecordsAndCountsToTheirCollection() {
         var store = createVectorStore();
         var first = collection("contract-vectors-a");
         var second = collection("contract-vectors-b");
@@ -34,7 +34,7 @@ public abstract class VectorStoreContract {
     }
 
     @Test
-    void rejectsInvalidBatchWithoutPublishingPartialWrites() {
+    protected void rejectsInvalidBatchWithoutPublishingPartialWrites() {
         var store = createVectorStore();
         var collection = collection("contract-vectors-batch");
         var valid = vectorRecord("valid", collection.id(), "asset-valid", 1, 0, 0);
@@ -46,7 +46,7 @@ public abstract class VectorStoreContract {
     }
 
     @Test
-    void aggregatesAssetsBeforePaginationAndPreservesSegmentGranularity() {
+    protected void aggregatesAssetsBeforePaginationAndPreservesSegmentGranularity() {
         var store = createVectorStore();
         var collection = collection("contract-vectors-granularity");
         var firstAsset = asset(collection.id(), "video-a");
@@ -73,7 +73,7 @@ public abstract class VectorStoreContract {
     }
 
     @Test
-    void deletesEveryRepresentationForAnAssetIdempotently() {
+    protected void deletesEveryRepresentationForAnAssetIdempotently() {
         var store = createVectorStore();
         var collection = collection("contract-vectors-delete");
         var asset = asset(collection.id(), "video-delete");
