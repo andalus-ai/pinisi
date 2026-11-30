@@ -6,7 +6,7 @@ Pinisi is an independent, Java-native multimodal search and retrieval platform. 
 Pinisi is not an agent framework, vector database, or RAG-only library. It must be useful as an embedded Java library and as an independently deployed service.
 
 ## System boundaries
-- **Pinisi** owns search domain models, collections, assets, segments, ingestion jobs, connectors used for indexing, indexes, retrieval, ranking, and search lifecycle.
+- **Pinisi** owns search domain models, collections, assets, segments, ingestion jobs, connectors used for indexing, indexes, retrieval, ranking, search APIs, and search lifecycle.
 - **Andalus** is a neutral, general-purpose agentic platform. Pinisi may expose optional Andalus tools/extensions, but Pinisi core must not depend on Andalus runtime, agent, workflow, or MCP implementation modules.
 - **Aljabr** provides reusable ML/compute and embedding abstractions/implementations.
 - **AQLI** provides model inference execution and serving. Pinisi must use embedding-oriented inference contracts rather than pretending embedding generation is text completion.
@@ -72,4 +72,4 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Do not claim a feature is implemented merely because an interface or roadmap entry exists.
 
 ## Documentation expectations
-Architecture decisions belong in docs/architecture/; API contracts in docs/api/; ingestion and retrieval details in their respective directories. Update docs and examples when public contracts change.
+Architecture decisions belong in `docs/architecture/`; API contracts in `docs/api/`; ingestion and retrieval details in their respective directories. Update docs and examples when public contracts change.
