@@ -60,6 +60,7 @@ public interface VectorStore extends CollectionDataStore {
                                      MediaType documentModality, Map<String, String> metadataFilters,
                                      ResultGranularity granularity, int offset, int limit) {
         if (granularity == null) throw new NullPointerException("granularity");
+        if (offset < 0 || limit < 1) throw new IllegalArgumentException("offset must be non-negative and limit positive");
         List<VectorMatch> matches = search(collection, query, documentModality, metadataFilters,
                 0, Integer.MAX_VALUE);
         if (granularity == ResultGranularity.SEGMENT) {
