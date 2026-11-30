@@ -63,10 +63,17 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Return stable scores with documented semantics; do not imply scores are probabilities unless calibrated.
 - Search should support modality constraints, metadata filters, result limits, and pagination.
 
+## Ingestion reliability
+- Source version tokens are opaque and typed; never assume an ETags or provider revision identifiers are content hashes.
+- Checkpoint identity is deterministic for a collection, source, object key, and source version so retries converge while changed versions remain distinct.
+- Checkpoint updates use atomic compare-and-set with monotonically increasing revisions; stale workers must not overwrite newer progress.
+- Persist checkpoints only after the corresponding durable writes complete. In-memory checkpoint providers are not durable and must never be presented as crash-recovery storage.
+- Keep source cursors opaque and provider-owned. Separate source discovery/streaming contracts from ingestion orchestration and persistence.
+
 ## Implementation and quality
 - Java 21 is the initial language baseline; Maven is the initial build reactor.
 - Keep modules small and purposeful: public API, SPI, core and provider/runtime adapters remain separate.
-- Add unit tests for domain invariants and contract tests for every SPI/provider.
+- Add unit tests for domain invariants and contract tests for every SPI/provider. Keep reusable provider contract suites for vector, lexical, collection, journal, and collection-owned data-store SPIs in the optional `pinisi-testkit` module; providers consume it only from test scope, and the testkit must never become a production dependency.
 - Add integration tests for each supported backend and source connector.
 - Add cross-modal evaluation fixtures and retrieval-quality benchmarks before claiming modality support production-ready.
 - Test failure, cancellation, retry, duplicate ingestion, changed source objects, deleted objects, and partial indexing.

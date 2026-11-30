@@ -11,11 +11,28 @@
 8. Vector, metadata and optional lexical index persistence.
 9. Completion/checkpoint update and metrics emission.
 
+## Source identity and versioning
+A source object is identified by its stable source ID and object key within a collection. A source version is an opaque provider revision token with an explicit kind: PROVIDER_VERSION, ETAG, CONTENT_FINGERPRINT, LAST_MODIFIED, or UNKNOWN. Do not assume an ETag is a content hash. Use a content fingerprint only when the connector can compute one reliably and within configured resource limits.
+
+A changed source version is distinct ingestion work. The checkpoint identity should be deterministic for the source, collection, object key, and source version so retries converge on the same work item while a changed version receives a new checkpoint.
+
+## Checkpoints and recovery
+IngestionCheckpoint is immutable progress for one source object version. It records the processing stage, an opaque stage/source cursor, status, revision, update time, and an optional failure summary. IngestionCheckpointStore is the provider-neutral persistence SPI:
+
+- create is idempotent by checkpoint ID and rejects duplicates.
+- find retrieves one exact checkpoint.
+- listIncomplete returns IN_PROGRESS and FAILED checkpoints for recovery/retry; COMPLETED work is excluded.
+- replace is an atomic compare-and-set against the complete expected value and advances the revision by exactly one.
+
+Checkpoint only after the corresponding durable writes have completed. A restart resumes from the last committed checkpoint; a stale worker must not overwrite a newer revision. Cursors are opaque and must not be interpreted by generic orchestration code.
+
+The in-memory provider is process-local and intended for embedded use/tests; it is not durable across restarts. Production deployments must supply a durable checkpoint provider before claiming crash recovery.
+
 ## Idempotency
 A repeated event or retry for the same source object version must not create duplicate assets, segments or vectors. Use deterministic identity keys or persisted source-version mappings. Writes should be upsert-oriented. Checkpoint only after durable writes have completed.
 
 ## Updates and deletion
-When a source object changes, reprocess affected representations and reconcile stale segments/embeddings. When a source object is deleted, propagate tombstones to all indexes. Define behavior for temporarily unavailable sources separately from confirmed deletion.
+When a source object changes, reprocess affected representations and reconcile stale segments/embeddings. When a source object is deleted, propagate tombstones to all indexes. Define behavior for temporarily unavailable sources separately from confirmed deletion. A stale worker for an older source version must not make that version visible again after a newer version or deletion has been committed.
 
 ## Job lifecycle
 Jobs need identifiers, states (queued, running, succeeded, partially succeeded, failed, cancelled), progress counters, timestamps, error summaries, cancellation and retry policy. Production runtimes persist job state and checkpoints. A process crash must not silently mark an incomplete job as complete.
