@@ -110,6 +110,61 @@ class InMemoryBm25LexicalIndexTest {
         assertEquals("b", results.getFirst().asset().id());
     }
 
+    @Test void indexesTranscriptTextAsVideoSegmentAndDeletesAllAssetSegments() {
+        var collection = collection("videos", Set.of(MediaType.VIDEO));
+        var index = new InMemoryBm25LexicalIndex();
+        var asset = new Asset("video-1", "videos", "source", "video-1", MediaType.VIDEO,
+                URI.create("file:///tmp/video-1.mp4"), Map.of());
+        var invalidVideoSegment = new MediaSegment("invalid", asset.id(), MediaType.VIDEO,
+                new TimeRangePosition(0, 500), Map.of());
+        assertThrows(IllegalArgumentException.class,
+                () -> new LexicalDocument("invalid-lexical", asset, invalidVideoSegment, "text", Map.of()));
+        var first = new MediaSegment("transcript-1", asset.id(), MediaType.TEXT,
+                new TimeRangePosition(1_000, 2_000), Map.of("speaker", "A"));
+        var second = new MediaSegment("transcript-2", asset.id(), MediaType.TEXT,
+                new TimeRangePosition(2_000, 3_000), Map.of("speaker", "B"));
+        index.upsertAll(collection, List.of(
+                new LexicalDocument("lex-1", asset, first, "the red car arrives", Map.of()),
+                new LexicalDocument("lex-2", asset, second, "the blue car departs", Map.of())));
+
+        var results = index.search(collection, "car", Set.of(MediaType.VIDEO), Map.of(), 0, 10);
+        assertEquals(2, results.size());
+        assertTrue(results.stream().allMatch(match -> match.document().segment().isPresent()));
+        assertEquals(Set.of("transcript-1", "transcript-2"), results.stream()
+                .map(match -> match.document().segment().orElseThrow().id()).collect(java.util.stream.Collectors.toSet()));
+        var filtered = index.search(collection, "car", Set.of(MediaType.VIDEO), Map.of("speaker", "A"), 0, 10);
+        assertEquals(1, filtered.size());
+        assertEquals("transcript-1", filtered.getFirst().document().segment().orElseThrow().id());
+
+        assertEquals(2, index.deleteAsset("videos", "video-1"));
+        assertEquals(0, index.count("videos"));
+        assertTrue(index.search(collection, "car", Set.of(MediaType.VIDEO), Map.of(), 0, 10).isEmpty());
+    }
+
+    @Test void keepsPublicLexicalSearchAssetAggregatedByDefault() {
+        var collection = collection("videos", Set.of(MediaType.VIDEO));
+        var index = new InMemoryBm25LexicalIndex();
+        var asset = new Asset("video-1", "videos", "source", "video-1", MediaType.VIDEO,
+                URI.create("file:///tmp/video-1.mp4"), Map.of());
+        var first = new MediaSegment("first", asset.id(), MediaType.TEXT,
+                new TimeRangePosition(0, 1_000), Map.of());
+        var second = new MediaSegment("second", asset.id(), MediaType.TEXT,
+                new TimeRangePosition(1_000, 2_000), Map.of());
+        index.upsertAll(collection, List.of(
+                new LexicalDocument("lex-first", asset, first, "red car", Map.of()),
+                new LexicalDocument("lex-second", asset, second, "blue car", Map.of())));
+        var query = new SearchQuery("videos",
+                List.of(new EmbeddingInput("q", new TextContent("car"))),
+                Set.of(MediaType.VIDEO), Map.of(), 0, 10);
+        var context = new ai.andalus.pinisi.spi.RetrievalContext(collection, query, index);
+
+        var results = new Bm25LexicalRetrievalStrategy().retrieve(context);
+
+        assertEquals(1, results.size());
+        assertEquals("video-1", results.getFirst().asset().id());
+        assertTrue(results.getFirst().segment().isEmpty());
+    }
+
     private static CollectionDescriptor collection(String id, Set<MediaType> modalities) {
         return new DefaultCollectionCatalog(new InMemoryCollectionStore()).create(
                 new CollectionDefinition(id, id, "", SPACE, modalities, Map.of()));

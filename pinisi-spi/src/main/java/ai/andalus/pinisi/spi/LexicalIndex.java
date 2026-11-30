@@ -18,6 +18,15 @@ public interface LexicalIndex extends CollectionDataStore {
 
     boolean delete(String collectionId, String documentId);
 
+    /**
+     * Deletes every indexed lexical document owned by an asset, including all its segments.
+     * Providers should override this operation; the default fails explicitly
+     * rather than silently leaving segment records behind.
+     */
+    default long deleteAsset(String collectionId, String assetId) {
+        throw new UnsupportedOperationException("This lexical index does not support asset-scoped deletion");
+    }
+
     List<LexicalMatch> search(CollectionDescriptor collection, String query,
                               Set<MediaType> targetModalities,
                               Map<String, String> metadataFilters,

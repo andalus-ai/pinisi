@@ -71,10 +71,12 @@ public final class InMemoryVectorStore implements VectorStore {
                 .filter(entry -> entry.getKey().collectionId.equals(collection.id()))
                 .map(entry -> entry.getValue())
                 .filter(record -> record.embedding().space().equals(collection.definition().embeddingSpace()))
-                .filter(record -> documentModality == null || record.embedding().modality() == documentModality)
+                .filter(record -> documentModality == null || record.asset().mediaType() == documentModality)
                 .filter(record -> metadataFilters.entrySet().stream().allMatch(filter ->
                         filter.getValue().equals(record.metadata().get(filter.getKey()))
-                        || filter.getValue().equals(record.asset().metadata().get(filter.getKey()))))
+                        || filter.getValue().equals(record.asset().metadata().get(filter.getKey()))
+                        || record.segment().map(segment -> filter.getValue().equals(
+                                segment.metadata().get(filter.getKey()))).orElse(false))
                 .map(record -> new VectorMatch(record, similarity(query, record.embedding(),
                         collection.definition().embeddingSpace().metric())))
                 .sorted(Comparator.comparingDouble(VectorMatch::score).reversed()
@@ -85,6 +87,17 @@ public final class InMemoryVectorStore implements VectorStore {
     @Override public synchronized boolean delete(String collectionId, String vectorId) {
         return records.remove(new Key(requireText(collectionId, "collectionId"),
                 requireText(vectorId, "vectorId"))) != null;
+    }
+
+    @Override public synchronized long deleteAsset(String collectionId, String assetId) {
+        String collection = requireText(collectionId, "collectionId");
+        String asset = requireText(assetId, "assetId");
+        long before = records.entrySet().stream()
+                .filter(entry -> entry.getKey().collectionId.equals(collection))
+                .filter(entry -> entry.getValue().asset().id().equals(asset)).count();
+        records.entrySet().removeIf(entry -> entry.getKey().collectionId.equals(collection)
+                && entry.getValue().asset().id().equals(asset));
+        return before;
     }
 
     @Override public synchronized long count(String collectionId) {
@@ -103,8 +116,8 @@ public final class InMemoryVectorStore implements VectorStore {
         Objects.requireNonNull(record, "record");
         if (!collection.id().equals(record.collectionId()))
             throw new IllegalArgumentException("Vector record belongs to a different collection");
-        if (!collection.definition().indexedModalities().contains(record.embedding().modality()))
-            throw new IllegalArgumentException("Collection does not index modality: " + record.embedding().modality());
+        if (!collection.definition().indexedModalities().contains(record.asset().mediaType()))
+            throw new IllegalArgumentException("Collection does not index asset modality: " + record.asset().mediaType());
         validateSpace(collection, record.embedding());
     }
 

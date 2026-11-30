@@ -98,6 +98,24 @@ public final class InMemoryBm25LexicalIndex implements LexicalIndex {
     }
 
     @Override
+    public long deleteAsset(String collectionId, String assetId) {
+        requireText(collectionId, "collectionId");
+        requireText(assetId, "assetId");
+        lock.writeLock().lock();
+        try {
+            CollectionState state = collections.get(collectionId);
+            if (state == null) return 0;
+            List<String> ids = state.documents.entrySet().stream()
+                    .filter(entry -> entry.getValue().document().asset().id().equals(assetId))
+                    .map(Map.Entry::getKey).toList();
+            ids.forEach(id -> remove(state, id));
+            return ids.size();
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    @Override
     public List<LexicalMatch> search(CollectionDescriptor collection, String query,
                                      Set<MediaType> targetModalities,
                                      Map<String, String> metadataFilters,
@@ -186,7 +204,9 @@ public final class InMemoryBm25LexicalIndex implements LexicalIndex {
     private static boolean matchesFilters(LexicalDocument document, Map<String, String> filters) {
         return filters.entrySet().stream().allMatch(filter ->
                 filter.getValue().equals(document.metadata().get(filter.getKey()))
-                || filter.getValue().equals(document.asset().metadata().get(filter.getKey())));
+                || filter.getValue().equals(document.asset().metadata().get(filter.getKey()))
+                || document.segment().map(segment -> filter.getValue().equals(
+                        segment.metadata().get(filter.getKey()))).orElse(false));
     }
 
     private static void validateCollection(CollectionDescriptor collection, LexicalDocument document) {

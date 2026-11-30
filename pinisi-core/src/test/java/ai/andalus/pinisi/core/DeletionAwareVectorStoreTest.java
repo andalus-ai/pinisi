@@ -40,6 +40,8 @@ class DeletionAwareVectorStoreTest {
         assertThrows(CollectionDeletionInProgressException.class,
                 () -> guarded.delete("images", "v1"));
         assertThrows(CollectionDeletionInProgressException.class,
+                () -> guarded.deleteAsset("images", "asset-v1"));
+        assertThrows(CollectionDeletionInProgressException.class,
                 () -> guarded.count("images"));
 
         // The coordinator must still be able to clean the underlying collection.

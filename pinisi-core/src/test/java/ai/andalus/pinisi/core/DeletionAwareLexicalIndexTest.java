@@ -39,6 +39,8 @@ class DeletionAwareLexicalIndexTest {
                 () -> guarded.upsertAll(collection, List.of(document("two"))));
         assertThrows(CollectionDeletionInProgressException.class,
                 () -> guarded.delete("docs", "one"));
+        assertThrows(CollectionDeletionInProgressException.class,
+                () -> guarded.deleteAsset("docs", "one"));
         assertThrows(CollectionDeletionInProgressException.class, () -> guarded.count("docs"));
 
         assertEquals(1, guarded.deleteCollection("docs"));

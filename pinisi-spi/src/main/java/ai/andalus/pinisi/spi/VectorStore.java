@@ -29,7 +29,7 @@ public interface VectorStore extends CollectionDataStore {
 
     /**
      * Search one target modality with exact metadata predicates and offset pagination.
-     * Metadata matches against either VectorRecord.metadata or Asset.metadata.
+     * Metadata matches against vector-record, segment, or parent-asset metadata.
      */
     default List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
                                      MediaType documentModality, Map<String, String> metadataFilters,
@@ -38,14 +38,25 @@ public interface VectorStore extends CollectionDataStore {
         if (metadataFilters == null) throw new NullPointerException("metadataFilters");
         if (offset < 0 || limit < 1) throw new IllegalArgumentException("offset must be non-negative and limit positive");
         return search(collection, query, Integer.MAX_VALUE).stream()
-                .filter(match -> match.record().embedding().modality() == documentModality)
+                .filter(match -> match.record().asset().mediaType() == documentModality)
                 .filter(match -> metadataFilters.entrySet().stream().allMatch(filter ->
                         filter.getValue().equals(match.record().metadata().get(filter.getKey()))
-                        || filter.getValue().equals(match.record().asset().metadata().get(filter.getKey()))))
+                        || filter.getValue().equals(match.record().asset().metadata().get(filter.getKey()))
+                        || match.record().segment().map(segment -> filter.getValue().equals(
+                                segment.metadata().get(filter.getKey()))).orElse(false)))
                 .skip(offset).limit(limit).toList();
     }
 
     boolean delete(String collectionId, String vectorId);
+
+    /**
+     * Deletes every indexed vector owned by an asset, including all its segments.
+     * Providers should override this operation; the default fails explicitly
+     * rather than silently leaving segment records behind.
+     */
+    default long deleteAsset(String collectionId, String assetId) {
+        throw new UnsupportedOperationException("This vector store does not support asset-scoped deletion");
+    }
 
     long count(String collectionId);
 }

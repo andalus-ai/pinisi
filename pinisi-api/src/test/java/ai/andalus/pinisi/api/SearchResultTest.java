@@ -38,6 +38,22 @@ class SearchResultTest {
     }
 
     @Test
+    void hitIdentityDistinguishesSegmentsOfTheSameAsset() {
+        var first = new MediaSegment("first", "asset-1", MediaType.VIDEO,
+                new TimeRangePosition(0, 1_000), Map.of());
+        var second = new MediaSegment("second", "asset-1", MediaType.VIDEO,
+                new TimeRangePosition(1_000, 2_000), Map.of());
+
+        var firstResult = new SearchResult(asset(), first, 0.8);
+        var secondResult = new SearchResult(asset(), second, 0.7);
+        var assetResult = new SearchResult(asset(), 0.6);
+
+        assertNotEquals(firstResult.hitId(), secondResult.hitId());
+        assertNotEquals(firstResult.hitId(), assetResult.hitId());
+        assertEquals(firstResult.hitId(), new SearchResult(asset(), first, 0.1).hitId());
+    }
+
+    @Test
     void rejectsSegmentFromAnotherAsset() {
         var otherAsset = new MediaSegment("shot-2", "another-asset", MediaType.VIDEO,
                 new TimeRangePosition(0, 1_000), Map.of());

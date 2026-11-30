@@ -65,6 +65,11 @@ public final class DeletionAwareVectorStore implements VectorStore {
         return delegate.delete(collectionId, vectorId);
     }
 
+    @Override public long deleteAsset(String collectionId, String assetId) {
+        requireVisible(collectionId);
+        return delegate.deleteAsset(collectionId, assetId);
+    }
+
     @Override public long count(String collectionId) {
         requireVisible(collectionId);
         return delegate.count(collectionId);
