@@ -6,7 +6,7 @@ Pinisi is an independent, Java-native multimodal search and retrieval platform. 
 Pinisi is not an agent framework, vector database, or RAG-only library. It must be useful as an embedded Java library and as an independently deployed service.
 
 ## System boundaries
-- **Pinisi** owns search domain models, collections, assets, segments, ingestion jobs, connectors used for indexing, indexes, retrieval, ranking, and search APIs.
+- **Pinisi** owns search domain models, collections, assets, segments, ingestion jobs, connectors used for indexing, indexes, retrieval, ranking, and search lifecycle.
 - **Andalus** is a neutral, general-purpose agentic platform. Pinisi may expose optional Andalus tools/extensions, but Pinisi core must not depend on Andalus runtime, agent, workflow, or MCP implementation modules.
 - **Aljabr** provides reusable ML/compute and embedding abstractions/implementations.
 - **AQLI** provides model inference execution and serving. Pinisi must use embedding-oriented inference contracts rather than pretending embedding generation is text completion.
@@ -26,11 +26,13 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - A **collection** is a logical search boundary.
 - An **asset** represents one original logical object in a source.
 - A **segment** represents a searchable part of an asset (for example a video interval, audio interval, document page/chunk, or image region).
+- Segment IDs are unique within their parent asset; use the asset ID and segment ID together as the qualified identity.
+- Segment positions are typed and expressed in the original asset coordinate system. Use half-open ranges and explicit units; never store an ambiguous bare offset.
+- Search results always retain parent asset identity and may additionally identify the matched segment and position.
 - An **embedding** is a model-produced representation of an asset or segment and belongs to a named embedding space.
 - A vector's dimension alone does not establish compatibility. Embedding-space/model identity, version, preprocessing and metric compatibility must be explicit.
 - Preserve source identity, object key, version/fingerprint, provenance, and access metadata.
 - Preserve temporal positions for audio/video and structural positions for documents.
-- Search results identify both the asset and, when applicable, the matching segment and position.
 - Never silently compare vectors from incompatible embedding spaces.
 
 ## API design
@@ -53,6 +55,7 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 
 ## Retrieval
 - Keep dense, lexical, hybrid, temporal, filtering, fusion, and reranking strategies composable.
+- Preserve segment identity through retrieval, fusion and reranking. Multiple segment hits from one asset are distinct candidates until explicit asset-level aggregation is requested.
 - Start with simple, measurable baselines (for example cosine/dot-product dense retrieval and RRF fusion) before adding complex ranking.
 - Return stable scores with documented semantics; do not imply scores are probabilities unless calibrated.
 - Search should support modality constraints, metadata filters, result limits, and pagination.
@@ -69,4 +72,4 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Do not claim a feature is implemented merely because an interface or roadmap entry exists.
 
 ## Documentation expectations
-Architecture decisions belong in `docs/architecture/`; API contracts in `docs/api/`; ingestion and retrieval details in their respective directories. Update docs and examples when public contracts change.
+Architecture decisions belong in docs/architecture/; API contracts in docs/api/; ingestion and retrieval details in their respective directories. Update docs and examples when public contracts change.
