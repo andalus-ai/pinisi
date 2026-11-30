@@ -151,8 +151,8 @@ class InMemoryVectorStoreTest {
 
         assertEquals(1, assetPage.size());
         assertEquals("video-1", assetPage.getFirst().record().asset().id());
-        assertEquals(2, segmentPage.size());
-        assertEquals(Set.of("segment-1", "segment-2"), segmentPage.stream()
+        assertEquals(3, segmentPage.size());
+        assertEquals(Set.of("segment-1", "segment-2", "segment-3"), segmentPage.stream()
                 .map(match -> match.record().segment().orElseThrow().id())
                 .collect(java.util.stream.Collectors.toSet()));
         assertEquals(1, store.search(collection, query, MediaType.VIDEO, Map.of(),
