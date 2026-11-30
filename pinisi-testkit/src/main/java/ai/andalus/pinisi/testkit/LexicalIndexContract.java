@@ -88,8 +88,9 @@ public abstract class LexicalIndexContract {
     }
 
     private static CollectionDescriptor collection(String id) {
-        return new DefaultCollectionCatalog(new InMemoryCollectionStore()).create(
-                new CollectionDefinition(id, id, "", SPACE, Set.of(MediaType.VIDEO), Map.of()));
+        var definition = new CollectionDefinition(id, id, "", SPACE, Set.of(MediaType.VIDEO), Map.of());
+        var now = java.time.Instant.parse("2026-01-01T00:00:00Z");
+        return new CollectionDescriptor(definition, now, now);
     }
 
     private static Asset asset(String collectionId, String id) {
