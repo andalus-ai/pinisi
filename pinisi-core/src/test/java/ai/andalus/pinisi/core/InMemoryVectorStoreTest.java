@@ -103,6 +103,9 @@ class InMemoryVectorStoreTest {
                 new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 0, 0}), Map.of()));
         store.upsert(videoCollection, new VectorRecord("asset-vector", videoAsset,
                 new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0, 1, 0}), Map.of()));
+        var otherAsset = asset("videos", "video-2", MediaType.VIDEO);
+        store.upsert(videoCollection, new VectorRecord("other-vector", otherAsset,
+                new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0, 0, 1}), Map.of()));
 
         var matches = store.search(videoCollection, vector(MediaType.TEXT, 1, 0, 0), MediaType.VIDEO, 10);
         assertEquals(2, matches.size());
@@ -112,7 +115,10 @@ class InMemoryVectorStoreTest {
         assertEquals(1, filtered.size());
         assertTrue(filtered.getFirst().record().segment().isPresent());
         assertEquals(2, store.deleteAsset("videos", "video-1"));
-        assertEquals(0, store.count("videos"));
+        assertEquals(1, store.count("videos"));
+        assertEquals(1, store.search(videoCollection, vector(MediaType.TEXT, 0, 0, 1),
+                MediaType.VIDEO, 10).size());
+        assertEquals(0, store.deleteAsset("videos", "video-1"));
         assertEquals(0, store.deleteAsset("videos", "video-1"));
     }
 
