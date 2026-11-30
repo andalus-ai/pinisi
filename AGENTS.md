@@ -63,6 +63,13 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Return stable scores with documented semantics; do not imply scores are probabilities unless calibrated.
 - Search should support modality constraints, metadata filters, result limits, and pagination.
 
+## Source connector contracts
+- Source discovery is paginated with opaque provider cursors; callers must not parse or synthesize provider cursors.
+- Source metadata inspection is separate from opening content. Use stable source keys, typed source versions, and optional metadata rather than forcing downloads for change detection.
+- Media reads are streams. Byte-range reads use zero-based offsets and positive lengths, and providers should use native seek/range operations where available.
+- Keep connector-specific credentials, URI schemes, pagination tokens, and metadata out of public domain types.
+- Preserve the legacy MediaSource adapter methods only for compatibility; new connectors should implement bounded paginated discovery, key-based stat/open, and native range access.
+
 ## Ingestion reliability
 - Source version tokens are opaque and typed; never assume an ETags or provider revision identifiers are content hashes.
 - Checkpoint identity is deterministic for a collection, source, object key, and source version so retries converge while changed versions remain distinct.
