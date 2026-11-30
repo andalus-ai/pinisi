@@ -29,7 +29,7 @@ public interface VectorStore extends CollectionDataStore {
 
     /**
      * Search one target modality with exact metadata predicates and offset pagination.
-     * Metadata matches against either VectorRecord.metadata or Asset.metadata.
+     * Metadata matches against vector-record, segment, or parent-asset metadata.
      */
     default List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
                                      MediaType documentModality, Map<String, String> metadataFilters,
