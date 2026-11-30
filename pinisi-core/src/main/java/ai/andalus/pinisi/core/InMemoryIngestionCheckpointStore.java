@@ -26,6 +26,14 @@ public final class InMemoryIngestionCheckpointStore implements IngestionCheckpoi
                 || replacement.updatedAt().isBefore(expected.updatedAt())) return false;
         return checkpoints.replace(expected.id(), expected, replacement);
     }
+    @Override public List<IngestionCheckpoint> listByCollection(String collectionId) {
+        if (collectionId == null || collectionId.isBlank()) throw new IllegalArgumentException("collectionId must not be blank");
+        return checkpoints.values().stream().filter(c -> c.collectionId().equals(collectionId))
+                .sorted(Comparator.comparing(IngestionCheckpoint::id)).toList();
+    }
+    @Override public boolean delete(IngestionCheckpoint expected) {
+        return checkpoints.remove(expected.id(), expected);
+    }
     private static boolean sameIdentity(IngestionCheckpoint a, IngestionCheckpoint b) {
         return a.id().equals(b.id()) && a.sourceId().equals(b.sourceId())
                 && a.collectionId().equals(b.collectionId()) && a.sourceKey().equals(b.sourceKey())

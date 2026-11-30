@@ -35,12 +35,18 @@ public final class LocalFileSystemImageSource implements MediaSource {
         return List.copyOf(assets);
     }
 
+    /**
+     * Lists objects ordered by source key. The cursor encodes the last key returned, so the next page is
+     * "every key after it": files added or removed between pages can never cause a still-present file to be
+     * skipped (an offset cursor would, and ingestion reconciliation would then delete it from the index).
+     * Each call re-walks the directory tree; it holds no state between pages.
+     */
     @Override public SourcePage list(SourcePageRequest request) throws IOException {
         List<SourceObject> objects = discoverObjects();
-        int offset = decodeCursor(request.cursor());
-        if (offset > objects.size()) throw new IllegalArgumentException("cursor is beyond the end of the source listing");
-        int end = (int) Math.min(objects.size(), (long) offset + request.pageSize());
-        return new SourcePage(objects.subList(offset, end), end < objects.size() ? Integer.toString(end) : null);
+        int start = request.cursor() == null ? 0 : firstIndexAfter(objects, decodeCursor(request.cursor()));
+        int end = (int) Math.min(objects.size(), (long) start + request.pageSize());
+        return new SourcePage(objects.subList(start, end),
+                end < objects.size() ? encodeCursor(objects.get(end - 1).sourceKey()) : null);
     }
 
     @Override public Optional<SourceObject> stat(String sourceKey) throws IOException {
@@ -86,11 +92,16 @@ public final class LocalFileSystemImageSource implements MediaSource {
         try (var paths = Files.walk(root)) {
             for (Path path : paths.filter(p -> !p.equals(root))
                     .filter(p -> Files.isRegularFile(p, NOFOLLOW_LINKS))
-                    .filter(LocalFileSystemImageSource::isImage).sorted().toList()) {
-                Path safe = path.toRealPath(NOFOLLOW_LINKS);
-                if (safe.startsWith(root)) objects.add(toSourceObject(safe));
+                    .filter(LocalFileSystemImageSource::isImage).toList()) {
+                try {
+                    Path safe = path.toRealPath(NOFOLLOW_LINKS);
+                    if (safe.startsWith(root)) objects.add(toSourceObject(safe));
+                } catch (NoSuchFileException vanished) {
+                    // Deleted while walking: it is simply not part of this listing.
+                }
             }
         }
+        objects.sort(Comparator.comparing(SourceObject::sourceKey)); // the cursor's total order
         return List.copyOf(objects);
     }
 
@@ -129,15 +140,31 @@ public final class LocalFileSystemImageSource implements MediaSource {
         return safe;
     }
 
-    private static int decodeCursor(String cursor) {
-        if (cursor == null) return 0;
+    private static final String CURSOR_PREFIX = "k1.";
+
+    private static String encodeCursor(String lastKey) {
+        return CURSOR_PREFIX + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(lastKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static String decodeCursor(String cursor) {
+        if (!cursor.startsWith(CURSOR_PREFIX)) throw new IllegalArgumentException("Invalid filesystem pagination cursor");
         try {
-            int offset = Integer.parseInt(cursor);
-            if (offset < 0) throw new NumberFormatException();
-            return offset;
-        } catch (NumberFormatException invalid) {
+            return new String(Base64.getUrlDecoder().decode(cursor.substring(CURSOR_PREFIX.length())),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid filesystem pagination cursor", invalid);
         }
+    }
+
+    /** Binary search for the first object whose key sorts strictly after {@code key}. */
+    private static int firstIndexAfter(List<SourceObject> sorted, String key) {
+        int low = 0, high = sorted.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (sorted.get(mid).sourceKey().compareTo(key) <= 0) low = mid + 1; else high = mid;
+        }
+        return low;
     }
 
     private static boolean isImage(Path path) {

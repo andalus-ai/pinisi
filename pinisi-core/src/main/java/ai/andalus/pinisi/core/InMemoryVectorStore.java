@@ -78,7 +78,7 @@ public final class InMemoryVectorStore implements VectorStore {
                         filter.getValue().equals(record.metadata().get(filter.getKey()))
                         || filter.getValue().equals(record.asset().metadata().get(filter.getKey()))
                         || record.segment().map(segment -> filter.getValue().equals(
-                                segment.metadata().get(filter.getKey()))).orElse(false))
+                                segment.metadata().get(filter.getKey()))).orElse(false)))
                 .map(record -> new VectorMatch(record, similarity(query, record.embedding(),
                         collection.definition().embeddingSpace().metric())))
                 .sorted(Comparator.comparingDouble(VectorMatch::score).reversed()

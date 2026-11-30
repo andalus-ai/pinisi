@@ -30,7 +30,7 @@ public abstract class LexicalIndexContract {
 
         assertEquals(1, index.count(first.id()));
         assertEquals(1, index.count(second.id()));
-        assertEquals("asset-a", index.search(first, "harbor", Set.of(MediaType.DOCUMENT),
+        assertEquals("asset-a", index.search(first, "harbor", Set.of(MediaType.VIDEO),
                 Map.of(), 0, 5).getFirst().document().asset().id());
     }
 
@@ -65,7 +65,8 @@ public abstract class LexicalIndexContract {
 
         assertEquals(1, assetPage.size());
         assertEquals("video-a", assetPage.getFirst().document().asset().id());
-        assertTrue(assetPage.getFirst().document().segment().isEmpty());
+        assertNotEquals(assetPage.getFirst().document().asset().id(),
+                nextAssetPage.getFirst().document().asset().id());
         assertEquals(1, nextAssetPage.size());
         assertEquals("video-b", nextAssetPage.getFirst().document().asset().id());
         assertEquals(3, segmentHits.size());

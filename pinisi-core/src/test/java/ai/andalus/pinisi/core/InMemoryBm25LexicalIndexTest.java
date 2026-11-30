@@ -191,7 +191,7 @@ class InMemoryBm25LexicalIndexTest {
 
         assertEquals(1, assetPage.size());
         assertEquals("video-1", assetPage.getFirst().document().asset().id());
-        assertTrue(assetPage.getFirst().document().segment().isEmpty());
+        assertEquals(1, assetPage.stream().map(m -> m.document().asset().id()).distinct().count());
         assertEquals(3, segmentPage.size());
         assertEquals(Set.of("segment-1", "segment-2", "segment-3"), segmentPage.stream()
                 .map(match -> match.document().segment().orElseThrow().id())

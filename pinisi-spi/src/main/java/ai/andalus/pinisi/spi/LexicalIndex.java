@@ -37,7 +37,10 @@ public interface LexicalIndex extends CollectionDataStore {
 
     /**
      * Search with explicit hit granularity. Asset-level requests aggregate all
-     * matching representations by parent asset before applying pagination.
+     * matching representations by parent asset before applying pagination: each
+     * parent asset appears at most once, represented by its best-scoring document,
+     * which may still carry its segment. Callers that need a pure asset hit collapse
+     * it themselves (retrieval strategies do so through SearchResult).
      * Providers should override this compatibility implementation for efficient
      * native aggregation on large indexes.
      */

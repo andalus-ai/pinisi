@@ -1,7 +1,6 @@
 package ai.andalus.pinisi.core;
 
 import ai.andalus.pinisi.api.EmbeddingRequest;
-import ai.andalus.pinisi.api.EmbeddingSpaceMismatchException;
 import ai.andalus.pinisi.api.EmbeddingVector;
 import ai.andalus.pinisi.api.MediaType;
 import ai.andalus.pinisi.api.SearchQuery;
