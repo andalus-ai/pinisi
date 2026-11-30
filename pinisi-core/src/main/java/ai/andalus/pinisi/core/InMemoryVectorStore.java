@@ -3,6 +3,7 @@ package ai.andalus.pinisi.core;
 import ai.andalus.pinisi.api.CollectionDescriptor;
 import ai.andalus.pinisi.api.EmbeddingVector;
 import ai.andalus.pinisi.api.MediaType;
+import ai.andalus.pinisi.api.ResultGranularity;
 import ai.andalus.pinisi.api.VectorMatch;
 import ai.andalus.pinisi.api.VectorRecord;
 import ai.andalus.pinisi.spi.VectorStore;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -80,6 +82,34 @@ public final class InMemoryVectorStore implements VectorStore {
                 .map(record -> new VectorMatch(record, similarity(query, record.embedding(),
                         collection.definition().embeddingSpace().metric())))
                 .sorted(Comparator.comparingDouble(VectorMatch::score).reversed()
+                        .thenComparing(match -> match.record().id()))
+                .skip(offset).limit(limit).toList();
+    }
+
+
+    @Override
+    public synchronized List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
+            MediaType documentModality, Map<String, String> metadataFilters,
+            ResultGranularity granularity, int offset, int limit) {
+        Objects.requireNonNull(granularity, "granularity");
+        Objects.requireNonNull(metadataFilters, "metadataFilters");
+        if (offset < 0 || limit < 1) {
+            throw new IllegalArgumentException("offset must be non-negative and limit positive");
+        }
+        if (granularity == ResultGranularity.SEGMENT) {
+            return searchInternal(collection, query, documentModality, metadataFilters, offset, limit);
+        }
+
+        // Aggregate the complete filtered candidate set before applying pagination.
+        Map<String, VectorMatch> bestByAsset = new HashMap<>();
+        for (VectorMatch match : searchInternal(collection, query, documentModality,
+                metadataFilters, 0, Integer.MAX_VALUE)) {
+            bestByAsset.merge(match.record().asset().id(), match,
+                    (left, right) -> left.score() >= right.score() ? left : right);
+        }
+        return bestByAsset.values().stream()
+                .sorted(Comparator.comparingDouble(VectorMatch::score).reversed()
+                        .thenComparing(match -> match.record().asset().id())
                         .thenComparing(match -> match.record().id()))
                 .skip(offset).limit(limit).toList();
     }
