@@ -1,0 +1,41 @@
+package ai.andalus.pinisi.api;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.net.URI;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+class SearchResultTest {
+    private static Asset asset() {
+        return new Asset("asset-1", "collection-1", "source-1", "object-1",
+                MediaType.VIDEO, URI.create("file:///media/video.mp4"), Map.of());
+    }
+
+    @Test
+    void preservesAssetOnlyConstructor() {
+        var result = new SearchResult(asset(), 0.75);
+        assertTrue(result.segment().isEmpty());
+        assertEquals("asset-1", result.asset().id());
+        assertEquals(0.75, result.score());
+    }
+
+    @Test
+    void carriesMatchedSegmentAndParentAsset() {
+        var segment = new MediaSegment("shot-2", "asset-1", MediaType.VIDEO,
+                new TimeRangePosition(10_000, 12_500), Map.of("scene", "arrival"));
+        var result = new SearchResult(asset(), segment, 0.91);
+        assertEquals(segment, result.segment().orElseThrow());
+        assertEquals(result.asset().id(), result.segment().orElseThrow().assetId());
+    }
+
+    @Test
+    void rejectsSegmentFromAnotherAssetOrModality() {
+        var otherAsset = new MediaSegment("shot-2", "another-asset", MediaType.VIDEO,
+                new TimeRangePosition(0, 1_000), Map.of());
+        var wrongModality = new MediaSegment("chunk-1", "asset-1", MediaType.AUDIO,
+                new TimeRangePosition(0, 1_000), Map.of());
+        assertThrows(IllegalArgumentException.class, () -> new SearchResult(asset(), otherAsset, 0.5));
+        assertThrows(IllegalArgumentException.class, () -> new SearchResult(asset(), wrongModality, 0.5));
+    }
+}
