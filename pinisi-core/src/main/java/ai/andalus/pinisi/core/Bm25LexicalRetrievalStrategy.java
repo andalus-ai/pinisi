@@ -32,7 +32,7 @@ public final class Bm25LexicalRetrievalStrategy implements RetrievalStrategy {
 
         for (String text : texts) {
             List<LexicalMatch> matches = index.search(context.collection(), text,
-                    query.targetModalities(), query.metadataFilters(), 0, candidateLimit);
+                    query.targetModalities(), query.metadataFilters(), query.resultGranularity(), 0, candidateLimit);
             for (LexicalMatch match : matches) {
                 var document = match.document();
                 SearchResultAggregation.add(fused, document.asset(), document.segment(), match.score(),
