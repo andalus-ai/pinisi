@@ -7,12 +7,14 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Durable-operation and optimistic revision contract for deletion journals. */
 public abstract class CollectionDeletionJournalContract {
  protected abstract CollectionDeletionJournal createJournal();
- @Test void createsOperationsAndListsOnlyIncompleteOnes(){
+ @Test
+    protected void createsOperationsAndListsOnlyIncompleteOnes(){
   var journal=createJournal(); var pending=operation("contract-delete-pending",CollectionDeletionStatus.PENDING); var completed=operation("contract-delete-completed",CollectionDeletionStatus.COMPLETED);
   assertTrue(journal.create(pending)); assertFalse(journal.create(pending)); assertTrue(journal.create(completed));
   assertEquals(pending,journal.find(pending.collectionId()).orElseThrow()); assertEquals(List.of(pending),journal.listIncomplete());
  }
- @Test void replacesUsingMonotonicCompareAndSetRevision(){
+ @Test
+    protected void replacesUsingMonotonicCompareAndSetRevision(){
   var journal=createJournal(); var pending=operation("contract-delete-cas",CollectionDeletionStatus.PENDING); assertTrue(journal.create(pending));
   var progress=pending.withProgress(CollectionDeletionStatus.IN_PROGRESS,List.of("vectors"),null,null,pending.updatedAt().plusSeconds(1));
   assertTrue(journal.replace(pending,progress)); assertFalse(journal.replace(pending,progress)); assertEquals(progress,journal.find(pending.collectionId()).orElseThrow());

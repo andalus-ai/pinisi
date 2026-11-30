@@ -10,14 +10,16 @@ import static org.junit.jupiter.api.Assertions.*;
 public abstract class CollectionStoreContract {
  private static final EmbeddingSpace SPACE=new EmbeddingSpace("pinisi-collection-contract","test","contract-model","1",3,"cosine");
  protected abstract CollectionStore createCollectionStore();
- @Test void createsFindsListsAndDeletesCollectionsIdempotently(){
+ @Test
+    protected void createsFindsListsAndDeletesCollectionsIdempotently(){
   var store=createCollectionStore(); var first=descriptor("contract-collection-a"); var second=descriptor("contract-collection-b");
   assertTrue(store.create(first)); assertTrue(store.create(second)); assertFalse(store.create(first));
   assertEquals(first,store.find(first.id()).orElseThrow());
   assertEquals(Set.of(first.id(),second.id()),store.list().stream().map(CollectionDescriptor::id).collect(java.util.stream.Collectors.toSet()));
   assertTrue(store.delete(first.id())); assertFalse(store.delete(first.id())); assertTrue(store.find(first.id()).isEmpty()); assertTrue(store.find(second.id()).isPresent());
  }
- @Test void replacesOnlyTheExpectedDescriptor(){
+ @Test
+    protected void replacesOnlyTheExpectedDescriptor(){
   var store=createCollectionStore(); var original=descriptor("contract-collection-cas"); var replacement=updated(original,"updated");
   assertTrue(store.create(original)); assertTrue(store.replace(original,replacement));
   assertEquals(replacement,store.find(original.id()).orElseThrow());

@@ -21,7 +21,7 @@ public abstract class LexicalIndexContract {
     protected abstract LexicalIndex createLexicalIndex();
 
     @Test
-    void scopesDocumentsAndCountsToTheirCollection() {
+    protected void scopesDocumentsAndCountsToTheirCollection() {
         var index = createLexicalIndex();
         var first = collection("contract-lexical-a");
         var second = collection("contract-lexical-b");
@@ -35,7 +35,7 @@ public abstract class LexicalIndexContract {
     }
 
     @Test
-    void rejectsInvalidBatchWithoutPublishingPartialWrites() {
+    protected void rejectsInvalidBatchWithoutPublishingPartialWrites() {
         var index = createLexicalIndex();
         var collection = collection("contract-lexical-batch");
 
@@ -46,7 +46,7 @@ public abstract class LexicalIndexContract {
     }
 
     @Test
-    void aggregatesAssetsBeforePaginationAndPreservesSegmentGranularity() {
+    protected void aggregatesAssetsBeforePaginationAndPreservesSegmentGranularity() {
         var index = createLexicalIndex();
         var collection = collection("contract-lexical-granularity");
         var firstAsset = asset(collection.id(), "video-a");
@@ -73,7 +73,7 @@ public abstract class LexicalIndexContract {
     }
 
     @Test
-    void deletesEveryRepresentationForAnAssetIdempotently() {
+    protected void deletesEveryRepresentationForAnAssetIdempotently() {
         var index = createLexicalIndex();
         var collection = collection("contract-lexical-delete");
         var asset = asset(collection.id(), "video-delete");

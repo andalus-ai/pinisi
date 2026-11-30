@@ -7,7 +7,8 @@ public abstract class CollectionDataStoreContract {
  protected abstract CollectionDataStore createDataStore();
  protected abstract long seed(String collectionId);
  protected abstract long count(String collectionId);
- @Test void deletesOnlyTheRequestedCollectionAndCanSafelyRetry(){
+ @Test
+    protected void deletesOnlyTheRequestedCollectionAndCanSafelyRetry(){
   var store=createDataStore(); assertNotNull(store.storeId()); assertFalse(store.storeId().isBlank());
   long removed=seed("contract-data-delete"); seed("contract-data-keep"); assertTrue(removed>0);
   assertEquals(removed,store.deleteCollection("contract-data-delete")); assertEquals(0,store.deleteCollection("contract-data-delete"));
