@@ -4,6 +4,7 @@ import ai.andalus.pinisi.api.CollectionDescriptor;
 import ai.andalus.pinisi.api.LexicalDocument;
 import ai.andalus.pinisi.api.LexicalMatch;
 import ai.andalus.pinisi.api.MediaType;
+import ai.andalus.pinisi.api.ResultGranularity;
 import ai.andalus.pinisi.spi.LexicalIndex;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -158,6 +159,34 @@ public final class InMemoryBm25LexicalIndex implements LexicalIndex {
         } finally {
             lock.readLock().unlock();
         }
+    }
+
+
+    @Override
+    public List<LexicalMatch> search(CollectionDescriptor collection, String query,
+                                     Set<MediaType> targetModalities,
+                                     Map<String, String> metadataFilters,
+                                     ResultGranularity granularity, int offset, int limit) {
+        if (granularity == null) throw new NullPointerException("granularity");
+        if (offset < 0 || limit < 1) {
+            throw new IllegalArgumentException("offset must be non-negative and limit positive");
+        }
+        if (granularity == ResultGranularity.SEGMENT) {
+            return search(collection, query, targetModalities, metadataFilters, offset, limit);
+        }
+
+        // Aggregate all matching documents by parent asset before applying pagination.
+        Map<String, LexicalMatch> bestByAsset = new HashMap<>();
+        for (LexicalMatch match : search(collection, query, targetModalities,
+                metadataFilters, 0, Integer.MAX_VALUE)) {
+            bestByAsset.merge(match.document().asset().id(), match,
+                    (left, right) -> left.score() >= right.score() ? left : right);
+        }
+        return bestByAsset.values().stream()
+                .sorted(Comparator.comparingDouble(LexicalMatch::score).reversed()
+                        .thenComparing(match -> match.document().asset().id())
+                        .thenComparing(match -> match.document().id()))
+                .skip(offset).limit(limit).toList();
     }
 
     @Override
