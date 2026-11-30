@@ -19,7 +19,8 @@ This roadmap describes intended milestones, not implemented features. Release re
 - [x] Implement in-memory vector provider for tests.
 - [x] Implement durable collection metadata (`FileCollectionStore`). Asset metadata lives with the vector records in `FileVectorStore`.
 - [ ] Complete a checkpoint-backed end-to-end provider path (the optional Aljabr text adapter is implemented; runner registration and model-loading integration remain host responsibilities).
-- [ ] Implement image processing and text-to-image retrieval.
+- [x] Implement image processing (`pinisi-processor-image`: safe bounded decode, EXIF orientation, normalization; see `docs/integrations/IMAGE_PROCESSOR.md`).
+- [ ] Verify text-to-image retrieval with a real multimodal model (the example uses a colour-only demo provider).
 - [x] Add provider contract tests and a reproducible example (`pinisi-example`, demo colour provider).
 - [ ] Add checkpoint-backed (real model) integration tests.
 

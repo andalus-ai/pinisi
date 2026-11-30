@@ -3,6 +3,8 @@ package ai.andalus.pinisi.example;
 import ai.andalus.pinisi.api.*;
 import ai.andalus.pinisi.connector.filesystem.LocalFileSystemImageSource;
 import ai.andalus.pinisi.core.*;
+import ai.andalus.pinisi.processor.image.ImageProcessor;
+import ai.andalus.pinisi.processor.image.ImageProcessorConfig;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -15,8 +17,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * End-to-end local image search: filesystem source, ingestion with checkpoints, in-memory vector
- * store, dense retrieval.
+ * End-to-end local image search: filesystem source, image processor, ingestion with checkpoints,
+ * in-memory vector store, dense retrieval.
  *
  * <pre>
  *   java ... ai.andalus.pinisi.example.ImageSearchExample                 # generates sample images
@@ -44,8 +46,10 @@ public final class ImageSearchExample {
         var provider = new DemoColorEmbeddingProvider();
         var embeddings = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
         var vectors = new InMemoryVectorStore();
-        var ingestion = new IngestionService(DemoColorEmbeddingProvider.PROVIDER_ID, catalog, embeddings, vectors,
-                new InMemoryIngestionCheckpointStore());
+        // Untrusted files go through the image processor first: bounded decode, EXIF orientation, sRGB, <= 256 px.
+        var processor = new ImageProcessor(ImageProcessorConfig.defaults().withMaxLongSide(256));
+        var ingestion = new IngestionService(DemoColorEmbeddingProvider.PROVIDER_ID, catalog, embeddings, vectors, null,
+                processor, new InMemoryIngestionCheckpointStore(), java.time.Clock.systemUTC());
         var source = new LocalFileSystemImageSource("local-photos", directory);
 
         var first = ingestion.ingest("photos", source);
