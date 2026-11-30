@@ -80,10 +80,10 @@ public final class HybridRetrievalStrategy implements RetrievalStrategy {
 
         List<SearchResult> ranked = new ArrayList<>(fused.size());
         for (FusionEntry entry : fused.values()) {
-            ranked.add(new SearchResult(entry.assetResult.asset(), entry.score));
+            ranked.add(new SearchResult(entry.assetResult.asset(), entry.assetResult.segment(), entry.score));
         }
         ranked.sort(Comparator.comparingDouble(SearchResult::score).reversed()
-                .thenComparing(result -> result.asset().id()));
+                .thenComparing(SearchResult::hitId));
         return ranked.stream().skip(offset).limit(limit).toList();
     }
 
@@ -93,11 +93,11 @@ public final class HybridRetrievalStrategy implements RetrievalStrategy {
         int rank = 0;
         for (SearchResult result : ranked) {
             Objects.requireNonNull(result, "retrieval strategy returned a null result");
-            String assetId = result.asset().id();
-            if (seenInList.putIfAbsent(assetId, Boolean.TRUE) != null) continue;
+            String hitId = result.hitId();
+            if (seenInList.putIfAbsent(hitId, Boolean.TRUE) != null) continue;
             rank++;
             double contribution = 1.0d / (rankConstant + rank);
-            FusionEntry entry = fused.computeIfAbsent(assetId, ignored -> new FusionEntry(result));
+            FusionEntry entry = fused.computeIfAbsent(hitId, ignored -> new FusionEntry(result));
             entry.score += contribution;
             if (result.score() > entry.assetResult.score()) entry.assetResult = result;
         }
