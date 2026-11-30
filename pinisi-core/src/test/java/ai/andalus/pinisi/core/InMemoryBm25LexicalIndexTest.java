@@ -128,6 +128,9 @@ class InMemoryBm25LexicalIndexTest {
         assertTrue(results.stream().allMatch(match -> match.document().segment().isPresent()));
         assertEquals(Set.of("transcript-1", "transcript-2"), results.stream()
                 .map(match -> match.document().segment().orElseThrow().id()).collect(java.util.stream.Collectors.toSet()));
+        var filtered = index.search(collection, "car", Set.of(MediaType.VIDEO), Map.of("speaker", "A"), 0, 10);
+        assertEquals(1, filtered.size());
+        assertEquals("transcript-1", filtered.getFirst().document().segment().orElseThrow().id());
 
         assertEquals(2, index.deleteAsset("videos", "video-1"));
         assertEquals(0, index.count("videos"));
