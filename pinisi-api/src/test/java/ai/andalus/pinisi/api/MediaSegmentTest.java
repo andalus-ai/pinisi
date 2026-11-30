@@ -19,6 +19,14 @@ class MediaSegmentTest {
     }
 
     @Test
+    void supportsTextTranscriptSegmentsPositionedOnOriginalMediaTimeline() {
+        var transcript = new MediaSegment("transcript-1", "video-1", MediaType.TEXT,
+                new TimeRangePosition(5_000, 7_500), Map.of("language", "en"));
+        assertEquals(MediaType.TEXT, transcript.mediaType());
+        assertEquals(5_000, ((TimeRangePosition) transcript.position()).startMillis());
+    }
+
+    @Test
     void acceptsDocumentChunkPositions() {
         var segment = new MediaSegment("chunk-4", "document-1", MediaType.DOCUMENT,
                 new OrdinalRangePosition(OrdinalRangePosition.Unit.CHUNK, 3, 4), Map.of());
@@ -28,13 +36,11 @@ class MediaSegmentTest {
     }
 
     @Test
-    void rejectsInvalidRangesAndIncompatibleTimePositions() {
+    void rejectsInvalidRanges() {
         assertThrows(IllegalArgumentException.class, () -> new TimeRangePosition(-1, 10));
         assertThrows(IllegalArgumentException.class, () -> new TimeRangePosition(10, 10));
         assertThrows(IllegalArgumentException.class, () -> new OrdinalRangePosition(
                 OrdinalRangePosition.Unit.PAGE, 2, 1));
-        assertThrows(IllegalArgumentException.class, () -> new MediaSegment("s", "a", MediaType.DOCUMENT,
-                new TimeRangePosition(0, 1), Map.of()));
     }
 
     @Test
