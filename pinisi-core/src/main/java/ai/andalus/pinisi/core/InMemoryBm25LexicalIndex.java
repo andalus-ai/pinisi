@@ -98,6 +98,24 @@ public final class InMemoryBm25LexicalIndex implements LexicalIndex {
     }
 
     @Override
+    public long deleteAsset(String collectionId, String assetId) {
+        requireText(collectionId, "collectionId");
+        requireText(assetId, "assetId");
+        lock.writeLock().lock();
+        try {
+            CollectionState state = collections.get(collectionId);
+            if (state == null) return 0;
+            List<String> ids = state.documents.entrySet().stream()
+                    .filter(entry -> entry.getValue().document().asset().id().equals(assetId))
+                    .map(Map.Entry::getKey).toList();
+            ids.forEach(id -> remove(state, id));
+            return ids.size();
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    @Override
     public List<LexicalMatch> search(CollectionDescriptor collection, String query,
                                      Set<MediaType> targetModalities,
                                      Map<String, String> metadataFilters,
