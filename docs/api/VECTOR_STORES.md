@@ -31,7 +31,12 @@ a TEXT embedding of a transcript segment to retrieve its parent VIDEO asset.
 
 An incompatible query or write is rejected explicitly; it is never treated as
 an empty result set. The in-memory implementation currently supports cosine
-similarity and orders equal scores by vector ID for deterministic results.
+similarity and orders equal scores by vector ID for deterministic results. Its
+granularity-aware search aggregates the complete filtered candidate set by
+parent asset before applying offset/limit in `ASSET` mode, and returns each
+matching vector record in `SEGMENT` mode. Durable providers should implement
+the same ordering and pagination contract using native grouping rather than
+the SPI compatibility fallback.
 
 ## Lifecycle operations
 

@@ -165,6 +165,41 @@ class InMemoryBm25LexicalIndexTest {
         assertTrue(results.getFirst().segment().isEmpty());
     }
 
+
+    @Test void granularityContractAggregatesBeforePaginationAndPreservesSegmentHits() {
+        var collection = collection("videos", Set.of(MediaType.VIDEO));
+        var index = new InMemoryBm25LexicalIndex();
+        var firstAsset = new Asset("video-1", "videos", "source", "video-1", MediaType.VIDEO,
+                URI.create("file:///tmp/video-1.mp4"), Map.of());
+        var first = new MediaSegment("segment-1", firstAsset.id(), MediaType.TEXT,
+                new TimeRangePosition(0, 1_000), Map.of());
+        var second = new MediaSegment("segment-2", firstAsset.id(), MediaType.TEXT,
+                new TimeRangePosition(1_000, 2_000), Map.of());
+        var secondAsset = new Asset("video-2", "videos", "source", "video-2", MediaType.VIDEO,
+                URI.create("file:///tmp/video-2.mp4"), Map.of());
+        var third = new MediaSegment("segment-3", secondAsset.id(), MediaType.TEXT,
+                new TimeRangePosition(0, 1_000), Map.of());
+        index.upsertAll(collection, List.of(
+                new LexicalDocument("lex-1", firstAsset, first, "harbor lighthouse", Map.of()),
+                new LexicalDocument("lex-2", firstAsset, second, "harbor ships", Map.of()),
+                new LexicalDocument("lex-3", secondAsset, third, "harbor port", Map.of())));
+
+        var assetPage = index.search(collection, "harbor", Set.of(MediaType.VIDEO), Map.of(),
+                ResultGranularity.ASSET, 0, 1);
+        var segmentPage = index.search(collection, "harbor", Set.of(MediaType.VIDEO), Map.of(),
+                ResultGranularity.SEGMENT, 0, 10);
+
+        assertEquals(1, assetPage.size());
+        assertEquals("video-1", assetPage.getFirst().document().asset().id());
+        assertTrue(assetPage.getFirst().document().segment().isEmpty());
+        assertEquals(3, segmentPage.size());
+        assertEquals(Set.of("segment-1", "segment-2", "segment-3"), segmentPage.stream()
+                .map(match -> match.document().segment().orElseThrow().id())
+                .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(1, index.search(collection, "harbor", Set.of(MediaType.VIDEO), Map.of(),
+                ResultGranularity.ASSET, 1, 1).size());
+    }
+
     private static CollectionDescriptor collection(String id, Set<MediaType> modalities) {
         return new DefaultCollectionCatalog(new InMemoryCollectionStore()).create(
                 new CollectionDefinition(id, id, "", SPACE, modalities, Map.of()));
