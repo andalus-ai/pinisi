@@ -16,9 +16,6 @@ public record SearchResult(Asset asset, Optional<MediaSegment> segment, double s
             if (!asset.id().equals(value.assetId())) {
                 throw new IllegalArgumentException("segment must belong to the result asset");
             }
-            if (asset.mediaType() != value.mediaType()) {
-                throw new IllegalArgumentException("segment media type must match its parent asset");
-            }
         });
     }
 
