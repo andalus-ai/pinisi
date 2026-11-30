@@ -337,6 +337,26 @@ class IngestionServiceTest {
         assertEquals(1, checkpointStore.listByCollection(COLLECTION).size());
     }
 
+    // ---- collection lifecycle ------------------------------------------------------------------
+
+    @Test void deletingAndRecreatingACollectionReindexesEverything(@org.junit.jupiter.api.io.TempDir java.nio.file.Path journalDir) throws Exception {
+        seed(3);
+        service().ingest(COLLECTION, source);
+        var coordinator = new DefaultCollectionLifecycleCoordinator(catalog,
+                List.of(vectors, lexical, new CheckpointCollectionData(checkpointStore)),
+                new FileCollectionDeletionJournal(journalDir));
+
+        assertTrue(coordinator.deleteCollection(COLLECTION));
+        assertEquals(0, vectors.count(COLLECTION));
+        assertTrue(checkpointStore.listByCollection(COLLECTION).isEmpty(), "checkpoints are collection-owned data");
+
+        collection = catalog.create(new CollectionDefinition(COLLECTION, "Photos", "", SPACE, Set.of(MediaType.IMAGE), Map.of()));
+        var report = service().ingest(COLLECTION, source);
+
+        assertEquals(3, report.indexed(), "stale COMPLETED checkpoints must not make a new, empty collection look done");
+        assertEquals(3, vectors.count(COLLECTION));
+    }
+
     // ---- guards --------------------------------------------------------------------------------
 
     @Test void ingestingTheSameSourceConcurrentlyIsRejected() throws Exception {
