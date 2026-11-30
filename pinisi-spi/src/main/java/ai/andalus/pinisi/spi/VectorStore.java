@@ -38,7 +38,7 @@ public interface VectorStore extends CollectionDataStore {
         if (metadataFilters == null) throw new NullPointerException("metadataFilters");
         if (offset < 0 || limit < 1) throw new IllegalArgumentException("offset must be non-negative and limit positive");
         return search(collection, query, Integer.MAX_VALUE).stream()
-                .filter(match -> match.record().embedding().modality() == documentModality)
+                .filter(match -> match.record().asset().mediaType() == documentModality)
                 .filter(match -> metadataFilters.entrySet().stream().allMatch(filter ->
                         filter.getValue().equals(match.record().metadata().get(filter.getKey()))
                         || filter.getValue().equals(match.record().asset().metadata().get(filter.getKey()))))
@@ -46,6 +46,9 @@ public interface VectorStore extends CollectionDataStore {
     }
 
     boolean delete(String collectionId, String vectorId);
+
+    /** Deletes every indexed vector owned by an asset, including all its segments. */
+    long deleteAsset(String collectionId, String assetId);
 
     long count(String collectionId);
 }
