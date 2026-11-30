@@ -204,7 +204,9 @@ public final class InMemoryBm25LexicalIndex implements LexicalIndex {
     private static boolean matchesFilters(LexicalDocument document, Map<String, String> filters) {
         return filters.entrySet().stream().allMatch(filter ->
                 filter.getValue().equals(document.metadata().get(filter.getKey()))
-                || filter.getValue().equals(document.asset().metadata().get(filter.getKey())));
+                || filter.getValue().equals(document.asset().metadata().get(filter.getKey()))
+                || document.segment().map(segment -> filter.getValue().equals(
+                        segment.metadata().get(filter.getKey()))).orElse(false));
     }
 
     private static void validateCollection(CollectionDescriptor collection, LexicalDocument document) {
