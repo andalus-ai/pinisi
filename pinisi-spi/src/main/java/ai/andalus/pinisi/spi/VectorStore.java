@@ -47,8 +47,14 @@ public interface VectorStore extends CollectionDataStore {
 
     boolean delete(String collectionId, String vectorId);
 
-    /** Deletes every indexed vector owned by an asset, including all its segments. */
-    long deleteAsset(String collectionId, String assetId);
+    /**
+     * Deletes every indexed vector owned by an asset, including all its segments.
+     * Providers should override this operation; the default fails explicitly
+     * rather than silently leaving segment records behind.
+     */
+    default long deleteAsset(String collectionId, String assetId) {
+        throw new UnsupportedOperationException("This vector store does not support asset-scoped deletion");
+    }
 
     long count(String collectionId);
 }
