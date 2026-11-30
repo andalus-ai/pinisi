@@ -108,7 +108,8 @@ class InMemoryVectorStoreTest {
                 new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0, 0, 1}), Map.of()));
 
         var matches = store.search(videoCollection, vector(MediaType.TEXT, 1, 0, 0), MediaType.VIDEO, 10);
-        assertEquals(2, matches.size());
+        // Target filtering is by parent-asset modality, so every record of a VIDEO asset matches.
+        assertEquals(3, matches.size());
         assertTrue(matches.stream().anyMatch(match -> match.record().segment().isPresent()));
         var filtered = store.search(videoCollection, vector(MediaType.TEXT, 1, 0, 0), MediaType.VIDEO,
                 Map.of("caption", "opening"), 0, 10);

@@ -126,7 +126,7 @@ public final class InMemoryBm25LexicalIndex implements LexicalIndex {
         if (targetModalities == null) throw new NullPointerException("targetModalities");
         if (metadataFilters == null) throw new NullPointerException("metadataFilters");
         if (offset < 0 || limit < 1) throw new IllegalArgumentException("offset must be non-negative and limit positive");
-        List<String> terms = tokenize(query).stream().toList();
+        List<String> terms = List.copyOf(tokenize(query));
         if (terms.isEmpty() || targetModalities.isEmpty()) return List.of();
 
         lock.readLock().lock();
@@ -251,14 +251,20 @@ public final class InMemoryBm25LexicalIndex implements LexicalIndex {
 
     private static IndexedDocument index(LexicalDocument document) {
         Map<String, Integer> frequencies = new HashMap<>();
-        for (String token : tokenize(document.text())) frequencies.merge(token, 1, Integer::sum);
+        for (String token : tokenizeWithRepeats(document.text())) frequencies.merge(token, 1, Integer::sum);
         if (frequencies.isEmpty()) throw new IllegalArgumentException("document text must contain searchable tokens");
         int length = frequencies.values().stream().mapToInt(Integer::intValue).sum();
         return new IndexedDocument(document, Map.copyOf(frequencies), length);
     }
 
+    /** Distinct query terms in first-occurrence order (a repeated query term does not double-count). */
     private static Set<String> tokenize(String text) {
-        Set<String> tokens = new LinkedHashSet<>();
+        return new LinkedHashSet<>(tokenizeWithRepeats(text));
+    }
+
+    /** Every token occurrence in order; document term frequency and length depend on repeats. */
+    private static List<String> tokenizeWithRepeats(String text) {
+        List<String> tokens = new ArrayList<>();
         Matcher matcher = TOKEN.matcher(text.toLowerCase(Locale.ROOT));
         while (matcher.find()) tokens.add(matcher.group());
         return tokens;

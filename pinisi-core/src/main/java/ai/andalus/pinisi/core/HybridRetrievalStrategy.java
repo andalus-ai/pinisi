@@ -89,7 +89,9 @@ public final class HybridRetrievalStrategy implements RetrievalStrategy {
         List<SearchResult> ranked = new ArrayList<>(fused.size());
         for (FusionEntry entry : fused.values()) {
             SearchResult result = entry.result;
-            ranked.add(new SearchResult(result.asset(), result.segment(), entry.score));
+            ranked.add(granularity == ResultGranularity.SEGMENT
+                    ? new SearchResult(result.asset(), result.segment(), entry.score)
+                    : new SearchResult(result.asset(), entry.score));
         }
         ranked.sort(Comparator.comparingDouble(SearchResult::score).reversed()
                 .thenComparing(result -> result.asset().id())
