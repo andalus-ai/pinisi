@@ -76,3 +76,22 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 
 ## Documentation expectations
 Architecture decisions belong in `docs/architecture/`; API contracts in `docs/api/`; ingestion and retrieval details in their respective directories. Update docs and examples when public contracts change.
+
+## Collection lifecycle providers
+
+The testkit also provides `CollectionStoreContract`, `CollectionDeletionJournalContract`,
+and `CollectionDataStoreContract`.
+
+- Collection stores are checked for isolated CRUD, duplicate-create rejection, and
+  compare-and-set replacement that rejects stale descriptors.
+- Deletion journals are checked for duplicate operation rejection, incomplete
+  operation listing, revisioned compare-and-set updates, and completed-operation exclusion.
+- Collection-owned data stores are checked for idempotent deletion and namespace
+  isolation. Implementations supply `seed(collectionId)` and `count(collectionId)`
+  hooks using provider-specific test setup.
+
+Lifecycle orchestration and tombstone visibility are integration-level core
+responsibilities rather than persistence SPI behavior. The core suite additionally
+verifies recovery after partial cleanup failure, journal checkpoint preservation,
+catalog hiding while deletion is pending, blocked vector/lexical reads and writes,
+and cleanup access while tombstoned.
