@@ -37,14 +37,15 @@ public final class Bm25LexicalRetrievalStrategy implements RetrievalStrategy {
                     query.targetModalities(), query.metadataFilters(), 0, candidateLimit);
             for (LexicalMatch match : matches) {
                 var asset = match.document().asset();
-                fused.merge(asset.id(), new SearchResult(asset, match.score()),
+                fused.merge(match.document().segment().map(value -> "segment:" + value.qualifiedId()).orElse("asset:" + asset.id()),
+                        new SearchResult(asset, match.document().segment(), match.score()),
                         (left, right) -> left.score() >= right.score() ? left : right);
             }
         }
 
         List<SearchResult> ranked = new ArrayList<>(fused.values());
         ranked.sort(Comparator.comparingDouble(SearchResult::score).reversed()
-                .thenComparing(result -> result.asset().id()));
+                .thenComparing(SearchResult::hitId));
         return ranked.stream().skip(query.offset()).limit(query.limit()).toList();
     }
 
