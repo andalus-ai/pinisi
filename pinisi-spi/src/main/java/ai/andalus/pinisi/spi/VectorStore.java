@@ -41,7 +41,9 @@ public interface VectorStore extends CollectionDataStore {
                 .filter(match -> match.record().asset().mediaType() == documentModality)
                 .filter(match -> metadataFilters.entrySet().stream().allMatch(filter ->
                         filter.getValue().equals(match.record().metadata().get(filter.getKey()))
-                        || filter.getValue().equals(match.record().asset().metadata().get(filter.getKey()))))
+                        || filter.getValue().equals(match.record().asset().metadata().get(filter.getKey()))
+                        || match.record().segment().map(segment -> filter.getValue().equals(
+                                segment.metadata().get(filter.getKey()))).orElse(false)))
                 .skip(offset).limit(limit).toList();
     }
 
