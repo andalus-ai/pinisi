@@ -122,6 +122,43 @@ class InMemoryVectorStoreTest {
         assertEquals(0, store.deleteAsset("videos", "video-1"));
     }
 
+
+    @Test void granularityContractAggregatesBeforePaginationAndPreservesSegmentHits() {
+        var store = new InMemoryVectorStore();
+        var collection = new DefaultCollectionCatalog(new InMemoryCollectionStore()).create(
+                new CollectionDefinition("videos", "videos", "", SPACE, Set.of(MediaType.VIDEO), Map.of()));
+        var firstAsset = asset("videos", "video-1", MediaType.VIDEO);
+        var firstSegment = new MediaSegment("segment-1", firstAsset.id(), MediaType.TEXT,
+                new TimeRangePosition(0, 1_000), Map.of());
+        var secondSegment = new MediaSegment("segment-2", firstAsset.id(), MediaType.TEXT,
+                new TimeRangePosition(1_000, 2_000), Map.of());
+        var secondAsset = asset("videos", "video-2", MediaType.VIDEO);
+        var otherSegment = new MediaSegment("segment-3", secondAsset.id(), MediaType.TEXT,
+                new TimeRangePosition(0, 1_000), Map.of());
+        store.upsertAll(collection, List.of(
+                new VectorRecord("first-segment", firstAsset, firstSegment,
+                        new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 0, 0}), Map.of()),
+                new VectorRecord("second-segment", firstAsset, secondSegment,
+                        new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{0.9f, 0.1f, 0}), Map.of()),
+                new VectorRecord("other-segment", secondAsset, otherSegment,
+                        new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{0, 1, 0}), Map.of())));
+
+        var query = vector(MediaType.TEXT, 1, 0, 0);
+        var assetPage = store.search(collection, query, MediaType.VIDEO, Map.of(),
+                ResultGranularity.ASSET, 0, 1);
+        var segmentPage = store.search(collection, query, MediaType.VIDEO, Map.of(),
+                ResultGranularity.SEGMENT, 0, 10);
+
+        assertEquals(1, assetPage.size());
+        assertEquals("video-1", assetPage.getFirst().record().asset().id());
+        assertEquals(2, segmentPage.size());
+        assertEquals(Set.of("segment-1", "segment-2"), segmentPage.stream()
+                .map(match -> match.record().segment().orElseThrow().id())
+                .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(1, store.search(collection, query, MediaType.VIDEO, Map.of(),
+                ResultGranularity.ASSET, 1, 1).size());
+    }
+
     private static CollectionDescriptor collection(String id, EmbeddingSpace space) {
         var definition = new CollectionDefinition(id, id, "", space, Set.of(MediaType.IMAGE), Map.of());
         var now = Instant.parse("2026-11-25T00:00:00Z");
