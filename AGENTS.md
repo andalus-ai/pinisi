@@ -27,7 +27,7 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - An **asset** represents one original logical object in a source.
 - A **segment** represents a searchable part of an asset (for example a video interval, audio interval, document page/chunk, or image region).
 - Segment IDs are unique within their parent asset; use the asset ID and segment ID together as the qualified identity.
-- Segment positions are typed and expressed in the original asset coordinate system. Use half-open ranges and explicit units; never store an ambiguous bare offset.
+- Segment positions are typed and expressed in the original asset coordinate system. Use half-open ranges and explicit units; never store an ambiguous bare offset. A segment's indexed modality may differ from its parent asset modality (for example, transcript text positioned on a video timeline).
 - Search results always retain parent asset identity and may additionally identify the matched segment and position.
 - An **embedding** is a model-produced representation of an asset or segment and belongs to a named embedding space.
 - A vector's dimension alone does not establish compatibility. Embedding-space/model identity, version, preprocessing and metric compatibility must be explicit.
