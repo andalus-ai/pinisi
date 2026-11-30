@@ -44,6 +44,11 @@ public final class DeletionAwareLexicalIndex implements LexicalIndex {
         return delegate.delete(collectionId, documentId);
     }
 
+    @Override public long deleteAsset(String collectionId, String assetId) {
+        requireVisible(collectionId);
+        return delegate.deleteAsset(collectionId, assetId);
+    }
+
     @Override public List<LexicalMatch> search(CollectionDescriptor collection, String query,
             Set<MediaType> targetModalities, Map<String, String> metadataFilters, int offset, int limit) {
         return delegate.search(requireVisible(collection), query, targetModalities, metadataFilters, offset, limit);
