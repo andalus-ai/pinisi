@@ -45,6 +45,7 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Define cancellation, progress, pagination, timeouts, and error semantics explicitly.
 - Do not expose raw vector arrays in ordinary search results.
 - Keep query input modality distinct from target modalities and retrieval options.
+- Search requests expose explicit `ResultGranularity`: `ASSET` is the backwards-compatible default and collapses matching representations to one parent-asset hit; `SEGMENT` preserves each matched segment as a distinct candidate through dense, lexical, hybrid fusion and reranking. Asset-level indexed records remain asset hits in segment mode.
 
 ## Ingestion and processing
 - Ingestion must be idempotent and restartable.

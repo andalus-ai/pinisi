@@ -74,4 +74,4 @@ The next query-model increment adds typed multi-input queries, multiple target m
 
 The in-memory vector store applies modality and metadata predicates before ranking and pagination. The SPI compatibility fallback may need to scan a large candidate set and is not suitable as a high-performance backend implementation. Production stores should override the filtered search overload.
 
-Hybrid/lexical retrieval, segment-aware results, cursor pagination, reranking, authorization predicates and calibrated score fusion remain future increments.
+The implemented `SearchQuery` supports typed multi-input queries, target modalities, exact metadata filters, offset pagination and explicit result granularity. `ResultGranularity.ASSET` is the backwards-compatible default and returns one best-scoring result per parent asset. `ResultGranularity.SEGMENT` returns distinct matched segments, retaining the parent asset and typed position. Dense, BM25, hybrid RRF and optional reranking preserve the requested identity semantics. Cursor pagination, authorization predicates and calibrated score fusion remain future increments.

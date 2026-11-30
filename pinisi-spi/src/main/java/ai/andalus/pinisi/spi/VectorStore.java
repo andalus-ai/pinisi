@@ -3,9 +3,12 @@ package ai.andalus.pinisi.spi;
 import ai.andalus.pinisi.api.CollectionDescriptor;
 import ai.andalus.pinisi.api.EmbeddingVector;
 import ai.andalus.pinisi.api.MediaType;
+import ai.andalus.pinisi.api.ResultGranularity;
 import ai.andalus.pinisi.api.VectorMatch;
 import ai.andalus.pinisi.api.VectorRecord;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -44,6 +47,33 @@ public interface VectorStore extends CollectionDataStore {
                         || filter.getValue().equals(match.record().asset().metadata().get(filter.getKey()))
                         || match.record().segment().map(segment -> filter.getValue().equals(
                                 segment.metadata().get(filter.getKey()))).orElse(false)))
+                .skip(offset).limit(limit).toList();
+    }
+
+    /**
+     * Search with explicit hit granularity. Asset-level requests aggregate all
+     * matching representations by parent asset before applying pagination.
+     * Providers should override this compatibility implementation for efficient
+     * native aggregation on large indexes.
+     */
+    default List<VectorMatch> search(CollectionDescriptor collection, EmbeddingVector query,
+                                     MediaType documentModality, Map<String, String> metadataFilters,
+                                     ResultGranularity granularity, int offset, int limit) {
+        if (granularity == null) throw new NullPointerException("granularity");
+        if (offset < 0 || limit < 1) throw new IllegalArgumentException("offset must be non-negative and limit positive");
+        List<VectorMatch> matches = search(collection, query, documentModality, metadataFilters,
+                0, Integer.MAX_VALUE);
+        if (granularity == ResultGranularity.SEGMENT) {
+            return matches.stream().skip(offset).limit(limit).toList();
+        }
+        Map<String, VectorMatch> bestByAsset = new HashMap<>();
+        for (VectorMatch match : matches) {
+            bestByAsset.merge(match.record().asset().id(), match,
+                    (left, right) -> left.score() >= right.score() ? left : right);
+        }
+        return bestByAsset.values().stream()
+                .sorted(Comparator.comparingDouble(VectorMatch::score).reversed()
+                        .thenComparing(match -> match.record().asset().id()))
                 .skip(offset).limit(limit).toList();
     }
 

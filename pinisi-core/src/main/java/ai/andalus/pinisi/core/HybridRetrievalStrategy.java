@@ -1,5 +1,6 @@
 package ai.andalus.pinisi.core;
 
+import ai.andalus.pinisi.api.ResultGranularity;
 import ai.andalus.pinisi.api.SearchQuery;
 import ai.andalus.pinisi.api.SearchResult;
 import ai.andalus.pinisi.spi.RetrievalContext;
@@ -7,16 +8,16 @@ import ai.andalus.pinisi.spi.RetrievalStrategy;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Combines dense and lexical ranked lists using Reciprocal Rank Fusion (RRF).
- *
- * <p>Raw component scores are deliberately ignored: cosine similarity and BM25
- * scores have different scales and are not directly comparable. The returned
- * {@link SearchResult#score()} is an RRF score, not a similarity or probability.</p>
+ * Raw component scores are deliberately ignored because dense and lexical
+ * scores have different scales. The returned score is an RRF score.
  */
 public final class HybridRetrievalStrategy implements RetrievalStrategy {
     private static final int DEFAULT_RANK_CONSTANT = 60;
@@ -26,12 +27,10 @@ public final class HybridRetrievalStrategy implements RetrievalStrategy {
     private final RetrievalStrategy lexical;
     private final int rankConstant;
 
-    /** Uses the built-in dense and BM25 retrieval strategies with the standard RRF constant. */
     public HybridRetrievalStrategy() {
         this(new DenseVectorRetrievalStrategy(), new Bm25LexicalRetrievalStrategy(), DEFAULT_RANK_CONSTANT);
     }
 
-    /** Allows component strategies and the RRF rank constant to be configured independently. */
     public HybridRetrievalStrategy(RetrievalStrategy dense, RetrievalStrategy lexical, int rankConstant) {
         this.dense = Objects.requireNonNull(dense, "dense");
         this.lexical = Objects.requireNonNull(lexical, "lexical");
@@ -55,60 +54,71 @@ public final class HybridRetrievalStrategy implements RetrievalStrategy {
                     + MAX_CANDIDATE_WINDOW + " (offset + limit)");
         }
 
-        // Component strategies must return their top candidate window, not an already-paginated slice.
+        // Component strategies return an unpaginated candidate window; pagination happens after fusion.
         SearchQuery candidateQuery = new SearchQuery(request.collectionId(), request.inputs(),
-                request.targetModalities(), request.metadataFilters(), 0, candidateLimit);
+                request.targetModalities(), request.metadataFilters(), 0, candidateLimit,
+                request.resultGranularity());
         RetrievalContext candidateContext = new RetrievalContext(context.providerId(), context.collection(),
                 candidateQuery, context.embeddings(), context.vectors(), context.lexicalIndex());
 
         List<SearchResult> denseCandidates = dense.retrieve(candidateContext);
         List<SearchResult> lexicalCandidates = lexical.retrieve(candidateContext);
-        return fuse(denseCandidates, lexicalCandidates, rankConstant, request.offset(), request.limit());
+        return fuse(denseCandidates, lexicalCandidates, rankConstant, request.offset(), request.limit(),
+                request.resultGranularity());
     }
 
     static List<SearchResult> fuse(List<SearchResult> dense, List<SearchResult> lexical,
                                   int rankConstant, int offset, int limit) {
+        return fuse(dense, lexical, rankConstant, offset, limit, ResultGranularity.ASSET);
+    }
+
+    static List<SearchResult> fuse(List<SearchResult> dense, List<SearchResult> lexical,
+                                  int rankConstant, int offset, int limit,
+                                  ResultGranularity granularity) {
         Objects.requireNonNull(dense, "dense");
         Objects.requireNonNull(lexical, "lexical");
+        Objects.requireNonNull(granularity, "granularity");
         if (rankConstant < 1) throw new IllegalArgumentException("rankConstant must be positive");
         if (offset < 0) throw new IllegalArgumentException("offset must not be negative");
         if (limit < 1) throw new IllegalArgumentException("limit must be positive");
 
         Map<String, FusionEntry> fused = new HashMap<>();
-        accumulate(fused, dense, rankConstant);
-        accumulate(fused, lexical, rankConstant);
+        accumulate(fused, dense, rankConstant, granularity);
+        accumulate(fused, lexical, rankConstant, granularity);
 
         List<SearchResult> ranked = new ArrayList<>(fused.size());
         for (FusionEntry entry : fused.values()) {
-            ranked.add(new SearchResult(entry.assetResult.asset(), entry.score));
+            SearchResult result = entry.result;
+            ranked.add(new SearchResult(result.asset(), result.segment(), entry.score));
         }
         ranked.sort(Comparator.comparingDouble(SearchResult::score).reversed()
-                .thenComparing(result -> result.asset().id()));
+                .thenComparing(result -> result.asset().id())
+                .thenComparing(SearchResult::hitId));
         return ranked.stream().skip(offset).limit(limit).toList();
     }
 
     private static void accumulate(Map<String, FusionEntry> fused, List<SearchResult> ranked,
-                                   int rankConstant) {
-        Map<String, Boolean> seenInList = new HashMap<>();
+                                   int rankConstant, ResultGranularity granularity) {
+        Set<String> seenInList = new HashSet<>();
         int rank = 0;
         for (SearchResult result : ranked) {
             Objects.requireNonNull(result, "retrieval strategy returned a null result");
-            String assetId = result.asset().id();
-            if (seenInList.putIfAbsent(assetId, Boolean.TRUE) != null) continue;
+            String key = SearchResultAggregation.fusionKey(result, granularity);
+            if (!seenInList.add(key)) continue;
             rank++;
             double contribution = 1.0d / (rankConstant + rank);
-            FusionEntry entry = fused.computeIfAbsent(assetId, ignored -> new FusionEntry(result));
+            FusionEntry entry = fused.computeIfAbsent(key, ignored -> new FusionEntry(result));
             entry.score += contribution;
-            if (result.score() > entry.assetResult.score()) entry.assetResult = result;
+            if (result.score() > entry.result.score()) entry.result = result;
         }
     }
 
     private static final class FusionEntry {
-        private SearchResult assetResult;
+        private SearchResult result;
         private double score;
 
-        private FusionEntry(SearchResult assetResult) {
-            this.assetResult = assetResult;
+        private FusionEntry(SearchResult result) {
+            this.result = result;
         }
     }
 }
