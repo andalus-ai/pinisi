@@ -81,31 +81,31 @@ public final class RerankingRetrievalStrategy implements RetrievalStrategy {
         java.util.Map<String, ai.andalus.pinisi.api.Asset> expected = new java.util.HashMap<>();
         for (SearchResult candidate : candidates) {
             Objects.requireNonNull(candidate, "retrieval strategy returned a null candidate");
-            if (expected.putIfAbsent(candidate.asset().id(), candidate.asset()) != null) {
-                throw new IllegalStateException("retrieval strategy returned duplicate asset "
-                        + candidate.asset().id());
+            if (expected.putIfAbsent(candidate.hitId(), candidate.asset()) != null) {
+                throw new IllegalStateException("retrieval strategy returned duplicate hit "
+                        + candidate.hitId());
             }
         }
 
         Set<String> actual = new HashSet<>();
         for (SearchResult result : reranked) {
             Objects.requireNonNull(result, "reranker returned a null result");
-            String assetId = result.asset().id();
-            if (!actual.add(assetId)) {
-                throw new IllegalStateException("reranker returned duplicate asset " + assetId);
+            String hitId = result.hitId();
+            if (!actual.add(hitId)) {
+                throw new IllegalStateException("reranker returned duplicate hit " + hitId);
             }
-            ai.andalus.pinisi.api.Asset original = expected.get(assetId);
+            ai.andalus.pinisi.api.Asset original = expected.get(hitId);
             if (original == null) {
-                throw new IllegalStateException("reranker introduced an unknown asset " + assetId);
+                throw new IllegalStateException("reranker introduced an unknown hit " + hitId);
             }
             if (!original.equals(result.asset())) {
-                throw new IllegalStateException("reranker must preserve the original asset for " + assetId);
+                throw new IllegalStateException("reranker must preserve the original asset for " + hitId);
             }
         }
         if (!actual.equals(expected.keySet())) {
             Set<String> missing = new HashSet<>(expected.keySet());
             missing.removeAll(actual);
-            throw new IllegalStateException("reranker must preserve every candidate; missing assets: " + missing);
+            throw new IllegalStateException("reranker must preserve every candidate; missing hits: " + missing);
         }
     }
 }
