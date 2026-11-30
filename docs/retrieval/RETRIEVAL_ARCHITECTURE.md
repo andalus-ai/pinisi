@@ -8,7 +8,7 @@
 5. Apply collection, metadata and authorization filters.
 6. Fuse candidate lists.
 7. Optionally rerank candidates.
-8. Aggregate segment hits into asset-level results when requested.
+8. Preserve segment identity and position in segment-level hits; aggregate to asset-level results only when requested.
 9. Return stable result metadata, positions, scores and pagination information.
 
 ## Strategy boundary
@@ -23,6 +23,13 @@
 - Optional reranking for improved precision.
 
 The initial BM25 implementation uses collection-scoped inverted postings and Okapi BM25. Query-side lexical retrieval currently accepts text inputs only; extracted text for documents, OCR, captions and audio/video transcripts is indexed against the parent asset modality. The in-memory implementation is a development/test baseline; durable providers implement the same `LexicalIndex` contract. BM25 scores are not probabilities and must not be directly compared with dense similarity scores.
+
+## Segment result contract
+The public API now models a segment independently from its parent `Asset`. A `MediaSegment` carries a parent asset ID, its own asset-scoped ID, the modality of the indexed representation, a typed position and metadata; it does not own or copy original media. The segment modality may differ from the parent asset modality, such as transcript text positioned on an audio/video timeline or extracted image regions within a document. `SearchResult` always retains the parent asset and may carry an optional matched segment. The legacy asset-only constructor remains available and produces an empty segment.
+
+Time positions use half-open millisecond intervals. Structural positions use half-open ordinal ranges with an explicit unit (page, chunk, frame, token or character). Retrieval/index providers must preserve segment identity through candidate generation, fusion and reranking. Do not collapse multiple matching segments into one asset result unless the caller explicitly requests asset-level aggregation.
+
+This increment establishes the domain/result contract. Segment persistence, segment-aware vector/lexical index operations, deletion propagation and retrieval execution are subsequent increments; the existing asset-level retrieval paths remain unchanged for now.
 
 ## Fusion and scoring
 Hybrid retrieval uses rank-based Reciprocal Rank Fusion (RRF), never direct comparison of dense similarity and BM25 scores. The fused `SearchResult.score` is an RRF score, not a probability or component similarity. See [Hybrid Retrieval](HYBRID_RETRIEVAL.md) for candidate-window, pagination and tie-breaking semantics. Preserve per-strategy scores for diagnostics where useful. Rerankers must be optional and bounded by configured latency/cost. `RerankingRetrievalStrategy` decorates any retrieval strategy with a bounded `Reranker` SPI; see [Optional Reranking](RERANKING.md) for candidate and pagination contracts.
