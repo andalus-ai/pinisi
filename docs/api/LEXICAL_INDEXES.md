@@ -43,8 +43,8 @@ implicit behavior.
 BM25 scores are relevance scores, not probabilities and not directly
 comparable to dense cosine scores. The in-memory implementation computes
 collection-level document frequency and average document length, filters
-candidate documents by parent asset modality and metadata, then ranks
-deterministically. It is intended for tests and embedded development, not
+candidate documents by parent asset modality and metadata from the lexical
+document, segment or parent asset, then ranks deterministically. It is intended for tests and embedded development, not
 durable production storage.
 
 ## Lifecycle visibility
