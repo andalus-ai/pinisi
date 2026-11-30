@@ -8,24 +8,31 @@
 5. Apply collection, metadata and authorization filters.
 6. Fuse candidate lists.
 7. Optionally rerank candidates.
-8. Aggregate segment hits into asset-level results when requested.
+8. Preserve segment identity and position in segment-level hits; aggregate to asset-level results only when requested.
 9. Return stable result metadata, positions, scores and pagination information.
 
 ## Strategy boundary
-`VectorSearchService` resolves the collection and delegates execution through the `RetrievalStrategy` SPI. Strategies receive an immutable `RetrievalContext` containing the resolved collection, typed query, validated embedding executor and vector-store SPI. The core module currently supplies `DenseVectorRetrievalStrategy`; applications can inject another strategy without replacing collection resolution or changing the public search request contract. Keep candidate retrieval, ranking and pagination inside the selected strategy rather than growing the service into a god class.
+VectorSearchService resolves the collection and delegates execution through the RetrievalStrategy SPI. Strategies receive an immutable RetrievalContext containing the resolved collection, typed query, validated embedding executor and vector-store SPI. The core module currently supplies DenseVectorRetrievalStrategy; applications can inject another strategy without replacing collection resolution or changing the public search request contract. Keep candidate retrieval, ranking and pagination inside the selected strategy rather than growing the service into a god class.
 
 ## Strategies
-- Dense semantic retrieval for supported embedding spaces (implemented by `DenseVectorRetrievalStrategy`).
-- Lexical retrieval for exact terms, identifiers, transcripts and extracted text (implemented by `Bm25LexicalRetrievalStrategy` over the `LexicalIndex` SPI).
-- Hybrid retrieval combining dense and lexical candidates (implemented by `HybridRetrievalStrategy` with Reciprocal Rank Fusion).
+- Dense semantic retrieval for supported embedding spaces (implemented by DenseVectorRetrievalStrategy).
+- Lexical retrieval for exact terms, identifiers, transcripts and extracted text (implemented by Bm25LexicalRetrievalStrategy over the LexicalIndex SPI).
+- Hybrid retrieval combining dense and lexical candidates (implemented by HybridRetrievalStrategy with Reciprocal Rank Fusion).
 - Temporal retrieval for matching audio/video intervals.
 - Metadata filtering for structured constraints.
 - Optional reranking for improved precision.
 
-The initial BM25 implementation uses collection-scoped inverted postings and Okapi BM25. Query-side lexical retrieval currently accepts text inputs only; extracted text for documents, OCR, captions and audio/video transcripts is indexed against the parent asset modality. The in-memory implementation is a development/test baseline; durable providers implement the same `LexicalIndex` contract. BM25 scores are not probabilities and must not be directly compared with dense similarity scores.
+The initial BM25 implementation uses collection-scoped inverted postings and Okapi BM25. Query-side lexical retrieval currently accepts text inputs only; extracted text for documents, OCR, captions and audio/video transcripts is indexed against the parent asset modality. The in-memory implementation is a development/test baseline; durable providers implement the same LexicalIndex contract. BM25 scores are not probabilities and must not be directly compared with dense similarity scores.
+
+## Segment result contract
+The public API now models a segment independently from its parent Asset. A MediaSegment carries a parent asset ID, its own asset-scoped ID, modality, typed position and metadata; it does not own or copy original media. SearchResult always retains the parent asset and may carry an optional matched segment. The legacy asset-only constructor remains available and produces an empty segment.
+
+Time positions use half-open millisecond intervals. Structural positions use half-open ordinal ranges with an explicit unit (page, chunk, frame, token or character). Retrieval/index providers must preserve segment identity through candidate generation, fusion and reranking. Do not collapse multiple matching segments into one asset result unless the caller explicitly requests asset-level aggregation.
+
+This increment establishes the domain/result contract. Segment persistence, segment-aware vector/lexical index operations, deletion propagation and retrieval execution are subsequent increments; the existing asset-level retrieval paths remain unchanged for now.
 
 ## Fusion and scoring
-Hybrid retrieval uses rank-based Reciprocal Rank Fusion (RRF), never direct comparison of dense similarity and BM25 scores. The fused `SearchResult.score` is an RRF score, not a probability or component similarity. See [Hybrid Retrieval](HYBRID_RETRIEVAL.md) for candidate-window, pagination and tie-breaking semantics. Preserve per-strategy scores for diagnostics where useful. Rerankers must be optional and bounded by configured latency/cost. `RerankingRetrievalStrategy` decorates any retrieval strategy with a bounded `Reranker` SPI; see [Optional Reranking](RERANKING.md) for candidate and pagination contracts.
+Hybrid retrieval uses rank-based Reciprocal Rank Fusion (RRF), never direct comparison of dense similarity and BM25 scores. The fused SearchResult.score is an RRF score, not a probability or component similarity. See HYBRID_RETRIEVAL.md for candidate-window, pagination and tie-breaking semantics. Preserve per-strategy scores for diagnostics where useful. Rerankers must be optional and bounded by configured latency/cost. RerankingRetrievalStrategy decorates any retrieval strategy with a bounded Reranker SPI; see RERANKING.md for candidate and pagination contracts.
 
 ## Cross-modal rules
 Cross-modal retrieval is provider-capability-driven. A shared embedding space may enable text-to-image or text-to-audio retrieval, but Pinisi must not assume all modalities share a compatible space. If no compatible path exists, return a clear unsupported-pairing error rather than silently falling back to unrelated vectors.
