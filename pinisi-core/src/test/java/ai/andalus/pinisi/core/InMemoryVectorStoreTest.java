@@ -107,6 +107,10 @@ class InMemoryVectorStoreTest {
         var matches = store.search(videoCollection, vector(MediaType.TEXT, 1, 0, 0), MediaType.VIDEO, 10);
         assertEquals(2, matches.size());
         assertTrue(matches.stream().anyMatch(match -> match.record().segment().isPresent()));
+        var filtered = store.search(videoCollection, vector(MediaType.TEXT, 1, 0, 0), MediaType.VIDEO,
+                Map.of("caption", "opening"), 0, 10);
+        assertEquals(1, filtered.size());
+        assertTrue(filtered.getFirst().record().segment().isPresent());
         assertEquals(2, store.deleteAsset("videos", "video-1"));
         assertEquals(0, store.count("videos"));
         assertEquals(0, store.deleteAsset("videos", "video-1"));
