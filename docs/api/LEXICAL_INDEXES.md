@@ -44,7 +44,11 @@ BM25 scores are relevance scores, not probabilities and not directly
 comparable to dense cosine scores. The in-memory implementation computes
 collection-level document frequency and average document length, filters
 candidate documents by parent asset modality and metadata from the lexical
-document, segment or parent asset, then ranks deterministically. It is intended for tests and embedded development, not
+document, segment or parent asset, then ranks deterministically. Granularity-aware
+search aggregates the complete matching set by parent asset before pagination
+in `ASSET` mode and preserves each lexical segment in `SEGMENT` mode. Durable
+providers must preserve this behavior and deterministic tie-breaking. The
+in-memory implementation is intended for tests and embedded development, not
 durable production storage.
 
 ## Lifecycle visibility
