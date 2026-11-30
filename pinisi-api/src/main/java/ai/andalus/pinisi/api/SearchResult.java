@@ -21,7 +21,8 @@ public record SearchResult(Asset asset, Optional<MediaSegment> segment, double s
 
     /** Stable identity for ranking/fusion: distinct from the parent asset when segment-scoped. */
     public String hitId() {
-        return segment.map(value -> "segment:" + value.qualifiedId()).orElse("asset:" + asset.id());
+        return segment.map(value -> "segment:" + value.assetId().length() + ":" + value.assetId() + ":" + value.id())
+                .orElse("asset:" + asset.id());
     }
 
     /** Backward-compatible asset-level result constructor. */
