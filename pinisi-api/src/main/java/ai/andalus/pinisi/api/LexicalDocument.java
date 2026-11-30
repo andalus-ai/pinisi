@@ -20,6 +20,9 @@ public record LexicalDocument(String id, Asset asset, Optional<MediaSegment> seg
             if (!asset.id().equals(value.assetId())) {
                 throw new IllegalArgumentException("segment must belong to the lexical document asset");
             }
+            if (value.mediaType() != MediaType.TEXT) {
+                throw new IllegalArgumentException("Lexical segment modality must be TEXT");
+            }
         });
     }
 
