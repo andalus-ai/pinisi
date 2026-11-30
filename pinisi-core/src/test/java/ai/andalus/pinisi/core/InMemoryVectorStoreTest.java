@@ -92,6 +92,34 @@ class InMemoryVectorStoreTest {
                 () -> store.search(collection, vector(MediaType.TEXT, 1, 0, 0), -1));
     }
 
+    @Test void indexesSegmentVectorsAndDeletesAllRepresentationsByParentAsset() {
+        var store = new InMemoryVectorStore();
+        var collection = collection("images", SPACE);
+        var asset = asset("images", "video-1", MediaType.VIDEO);
+        var segment = new MediaSegment("shot-1", asset.id(), MediaType.TEXT,
+                new TimeRangePosition(2_000, 4_000), Map.of("caption", "opening"));
+        var segmentVector = new VectorRecord("segment-vector", asset, segment,
+                new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 0, 0}), Map.of());
+        var assetVector = new VectorRecord("asset-vector", asset,
+                new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0, 1, 0}), Map.of());
+
+        var videoCollection = collection("videos", SPACE);
+        var videoAsset = asset("videos", "video-1", MediaType.VIDEO);
+        var videoSegment = new MediaSegment("shot-1", videoAsset.id(), MediaType.TEXT,
+                new TimeRangePosition(2_000, 4_000), Map.of("caption", "opening"));
+        store.upsert(videoCollection, new VectorRecord("segment-vector", videoAsset, videoSegment,
+                new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 0, 0}), Map.of()));
+        store.upsert(videoCollection, new VectorRecord("asset-vector", videoAsset,
+                new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0, 1, 0}), Map.of()));
+
+        var matches = store.search(videoCollection, vector(MediaType.TEXT, 1, 0, 0), MediaType.VIDEO, 10);
+        assertEquals(2, matches.size());
+        assertTrue(matches.stream().anyMatch(match -> match.record().segment().isPresent()));
+        assertEquals(2, store.deleteAsset("videos", "video-1"));
+        assertEquals(0, store.count("videos"));
+        assertEquals(0, store.deleteAsset("videos", "video-1"));
+    }
+
     private static CollectionDescriptor collection(String id, EmbeddingSpace space) {
         var definition = new CollectionDefinition(id, id, "", space, Set.of(MediaType.IMAGE), Map.of());
         var now = Instant.parse("2026-11-25T00:00:00Z");
