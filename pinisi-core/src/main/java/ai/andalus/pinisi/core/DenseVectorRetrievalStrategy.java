@@ -63,7 +63,8 @@ public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
                         request.metadataFilters(), 0, candidateLimit);
                 for (var match : matches) {
                     var asset = match.record().asset();
-                    fused.merge(asset.id(), new SearchResult(asset, match.score()),
+                    fused.merge(match.record().segment().map(value -> "segment:" + value.qualifiedId()).orElse("asset:" + asset.id()),
+                            new SearchResult(asset, match.record().segment(), match.score()),
                             (left, right) -> left.score() >= right.score() ? left : right);
                 }
             }
@@ -71,7 +72,7 @@ public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
 
         List<SearchResult> ranked = new ArrayList<>(fused.values());
         ranked.sort(Comparator.comparingDouble(SearchResult::score).reversed()
-                .thenComparing(result -> result.asset().id()));
+                .thenComparing(SearchResult::hitId));
         return ranked.stream().skip(request.offset()).limit(request.limit()).toList();
     }
 
