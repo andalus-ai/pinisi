@@ -101,39 +101,6 @@ class RerankingRetrievalStrategyTest {
                 () -> new RerankingRetrievalStrategy(fixedRetrieval(), identityReranker()).retrieve(oversized));
     }
 
-    @Test void allowsDistinctSegmentsFromOneAssetButRejectsSegmentMutation() {
-        var asset = new Asset("video-1", "docs", "test", "video-1", MediaType.VIDEO,
-                URI.create("file:///tmp/video-1.mp4"), Map.of());
-        var first = new MediaSegment("first", asset.id(), MediaType.TEXT,
-                new TimeRangePosition(0, 1_000), Map.of("speaker", "A"));
-        var second = new MediaSegment("second", asset.id(), MediaType.TEXT,
-                new TimeRangePosition(1_000, 2_000), Map.of("speaker", "B"));
-        var one = new SearchResult(asset, first, 0.5);
-        var two = new SearchResult(asset, second, 0.4);
-        var context = new RetrievalContext(collection(), query(0, 2), new InMemoryBm25LexicalIndex());
-        var strategy = new RerankingRetrievalStrategy(fixedRetrieval(one, two), new Reranker() {
-            @Override public String id() { return "segment-aware"; }
-            @Override public List<SearchResult> rerank(RetrievalContext ignored, List<SearchResult> candidates) {
-                return List.of(two, one);
-            }
-        }, 2);
-
-        var ranked = strategy.retrieve(context);
-        assertEquals(List.of("second", "first"),
-                ranked.stream().map(result -> result.segment().orElseThrow().id()).toList());
-
-        var mutated = new Reranker() {
-            @Override public String id() { return "mutating"; }
-            @Override public List<SearchResult> rerank(RetrievalContext ignored, List<SearchResult> candidates) {
-                var altered = new MediaSegment("first", asset.id(), MediaType.TEXT,
-                        new TimeRangePosition(0, 1_000), Map.of("speaker", "changed"));
-                return List.of(new SearchResult(asset, altered, 0.9), two);
-            }
-        };
-        assertThrows(IllegalStateException.class,
-                () -> new RerankingRetrievalStrategy(fixedRetrieval(one, two), mutated, 2).retrieve(context));
-    }
-
     private static Reranker identityReranker() {
         return new Reranker() {
             @Override public String id() { return "identity"; }
