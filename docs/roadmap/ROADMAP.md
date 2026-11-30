@@ -14,17 +14,19 @@ This roadmap describes intended milestones, not implemented features. Release re
 - [x] Implement initial public domain/API and embedding SPI contracts.
 - [x] Add typed multimodal embedding request/capability contracts (text, binary media, URI references and batches).
 - [x] Add provider registry and synchronous embedding orchestration (capability validation, bounded batch splitting, response identity/order validation).
-- [ ] Implement engine orchestration and collection lifecycle.
-- [ ] Implement filesystem source connector.
-- [ ] Implement metadata persistence and in-memory vector provider for tests.
+- [x] Implement engine orchestration and collection lifecycle (collection catalog, lifecycle coordinator, retrieval service and strategies, restartable `IngestionService`).
+- [x] Implement filesystem source connector (images only; key-based pagination).
+- [x] Implement in-memory vector provider for tests.
+- [ ] Implement metadata persistence (collections, assets) beyond the in-memory stores.
 - [ ] Complete a checkpoint-backed end-to-end provider path (the optional Aljabr text adapter is implemented; runner registration and model-loading integration remain host responsibilities).
 - [ ] Implement image processing and text-to-image retrieval.
-- [ ] Add provider contract tests, checkpoint-backed integration tests and a reproducible example.
+- [x] Add provider contract tests and a reproducible example (`pinisi-example`, demo colour provider).
+- [ ] Add checkpoint-backed (real model) integration tests.
 
 ## M2 — Persistent indexing and production ingestion
 - [ ] Add a persistent vector backend.
 - [ ] Add durable job state, checkpoints, retries and cancellation.
-- [ ] Add incremental update/delete reconciliation.
+- [x] Add incremental update/delete reconciliation (in `IngestionService`; durability depends on a durable checkpoint store, which does not exist yet).
 - [ ] Add REST server and CLI.
 - [ ] Add operational metrics, health checks and limits.
 

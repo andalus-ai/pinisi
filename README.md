@@ -54,6 +54,24 @@ The architecture foundation is documented in [PR #1](https://github.com/andalus-
 
 A checkpoint-backed Aljabr integration and persistent vector store are not yet bundled. AQLI remains a separate optional serving/runtime integration.
 
+### What works today (all in-memory)
+
+- Collections with lifecycle and deletion journaling, in-memory dense (cosine) and BM25 lexical indexes, dense/lexical/hybrid (RRF) retrieval with reranking, and asset- or segment-granularity results.
+- `IngestionService`: pages a `MediaSource` into a collection with idempotent, restartable, checkpointed ingestion; changed objects are re-embedded, objects that disappear from a complete listing are removed from the indexes, one bad object fails alone, and runs support cancellation and progress. Checkpoints and indexes are **in-memory**, so nothing survives a process restart yet.
+- `LocalFileSystemImageSource`: local image folders with key-based pagination, symlink and path-escape protection.
+
+### Try it
+
+`pinisi-example` runs the whole path (filesystem source → ingestion → vector store → text query) with a **demo** provider that embeds images as their mean colour and text as colour words, so it needs no model files:
+
+```
+mvn -q -DskipTests package
+java -cp "pinisi-api/target/classes:pinisi-spi/target/classes:pinisi-core/target/classes:pinisi-connector-filesystem/target/classes:pinisi-example/target/classes" \
+  ai.andalus.pinisi.example.ImageSearchExample [IMAGE_DIR [COLOUR]]
+```
+
+The demo provider only understands colour words. Real semantic search needs a real embedding provider registered in its place.
+
 ## Design principles
 
 1. **Model-independent:** no single embedding model is hardcoded into Pinisi.
