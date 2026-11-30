@@ -8,13 +8,11 @@ import ai.andalus.pinisi.api.SearchQuery;
 import ai.andalus.pinisi.api.SearchResult;
 import ai.andalus.pinisi.spi.RetrievalContext;
 import ai.andalus.pinisi.spi.RetrievalStrategy;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Dense multimodal retrieval with deterministic max-score asset fusion. */
+/** Dense multimodal retrieval with configurable asset or segment result identity. */
 public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
     @Override
     public String id() {
@@ -62,16 +60,14 @@ public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
                 var matches = context.requireVectors().search(collection, queryVectors.get(input.id()), target,
                         request.metadataFilters(), 0, candidateLimit);
                 for (var match : matches) {
-                    var asset = match.record().asset();
-                    fused.merge(asset.id(), new SearchResult(asset, match.score()),
-                            (left, right) -> left.score() >= right.score() ? left : right);
+                    var record = match.record();
+                    SearchResultAggregation.add(fused, record.asset(), record.segment(), match.score(),
+                            request.resultGranularity());
                 }
             }
         }
 
-        List<SearchResult> ranked = new ArrayList<>(fused.values());
-        ranked.sort(Comparator.comparingDouble(SearchResult::score).reversed()
-                .thenComparing(result -> result.asset().id()));
+        List<SearchResult> ranked = SearchResultAggregation.ranked(fused);
         return ranked.stream().skip(request.offset()).limit(request.limit()).toList();
     }
 
