@@ -115,6 +115,10 @@ class InMemoryBm25LexicalIndexTest {
         var index = new InMemoryBm25LexicalIndex();
         var asset = new Asset("video-1", "videos", "source", "video-1", MediaType.VIDEO,
                 URI.create("file:///tmp/video-1.mp4"), Map.of());
+        var invalidVideoSegment = new MediaSegment("invalid", asset.id(), MediaType.VIDEO,
+                new TimeRangePosition(0, 500), Map.of());
+        assertThrows(IllegalArgumentException.class,
+                () -> new LexicalDocument("invalid-lexical", asset, invalidVideoSegment, "text", Map.of()));
         var first = new MediaSegment("transcript-1", asset.id(), MediaType.TEXT,
                 new TimeRangePosition(1_000, 2_000), Map.of("speaker", "A"));
         var second = new MediaSegment("transcript-2", asset.id(), MediaType.TEXT,
