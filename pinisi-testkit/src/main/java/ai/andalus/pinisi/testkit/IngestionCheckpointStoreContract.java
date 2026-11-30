@@ -38,6 +38,34 @@ public abstract class IngestionCheckpointStoreContract {
         assertTrue(store.create(oldVersion)); assertTrue(store.create(newVersion));
         assertEquals(1, store.listIncomplete().size());
     }
+    @Test protected void listsEveryCheckpointOfOneCollectionRegardlessOfStatus() {
+        var store = createCheckpointStore();
+        var done = checkpoint("source-d", "asset-a", "v1", IngestionCheckpointStatus.COMPLETED, 0, null);
+        var running = checkpoint("source-d", "asset-b", "v1", IngestionCheckpointStatus.IN_PROGRESS, 0, null);
+        var other = checkpointIn("another-collection", "source-d", "asset-a", "v1");
+        assertTrue(store.create(done)); assertTrue(store.create(running)); assertTrue(store.create(other));
+        assertEquals(java.util.List.of(done, running).stream().map(IngestionCheckpoint::id).sorted().toList(),
+                store.listByCollection("contract-collection").stream().map(IngestionCheckpoint::id).toList());
+        assertEquals(1, store.listByCollection("another-collection").size());
+        assertTrue(store.listByCollection("unknown-collection").isEmpty());
+    }
+    @Test protected void deletesOnlyTheExactExpectedCheckpoint() {
+        var store = createCheckpointStore();
+        var initial = checkpoint("source-e", "asset-a", "v1", IngestionCheckpointStatus.IN_PROGRESS, 0, null);
+        var advanced = checkpoint("source-e", "asset-a", "v1", IngestionCheckpointStatus.COMPLETED, 1, null);
+        assertTrue(store.create(initial)); assertTrue(store.replace(initial, advanced));
+        assertFalse(store.delete(initial), "a stale expectation must not delete newer progress");
+        assertEquals(advanced, store.find(initial.id()).orElseThrow());
+        assertTrue(store.delete(advanced));
+        assertTrue(store.find(initial.id()).isEmpty());
+        assertFalse(store.delete(advanced), "deleting twice is a no-op");
+        assertTrue(store.create(initial), "a deleted identity can be created again");
+    }
+    private static IngestionCheckpoint checkpointIn(String collection, String source, String key, String version) {
+        var token = new SourceVersion(SourceVersionKind.ETAG, version);
+        return new IngestionCheckpoint(collection + ":" + source + ":" + key + ":" + version, source, collection, key,
+                token, "index", null, IngestionCheckpointStatus.COMPLETED, 0, Instant.parse("2026-01-01T00:00:00Z"), null);
+    }
     private static IngestionCheckpoint checkpoint(String source, String key, String version,
             IngestionCheckpointStatus status, long revision, String failure) {
         var token = new SourceVersion(SourceVersionKind.ETAG, version);

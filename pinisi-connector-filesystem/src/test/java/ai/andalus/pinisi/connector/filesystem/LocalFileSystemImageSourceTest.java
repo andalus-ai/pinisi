@@ -18,6 +18,38 @@ class LocalFileSystemImageSourceTest {
         try (var in = source.open(assets.getFirst())) { assertArrayEquals(new byte[]{1,2,3}, in.readAllBytes()); }
         assertEquals(assets.getFirst().id(), source.discover().getFirst().id());
     }
+    @Test void paginationSurvivesFilesDisappearingBetweenPages() throws Exception {
+        for (String name : new String[]{"a.png", "b.png", "c.png", "d.png"}) Files.write(temp.resolve(name), new byte[]{1});
+        var source = new LocalFileSystemImageSource("photos", temp);
+        var first = source.list(new ai.andalus.pinisi.api.SourcePageRequest(null, 2));
+        assertEquals(java.util.List.of("a.png", "b.png"), first.items().stream().map(o -> o.sourceKey()).toList());
+
+        Files.delete(temp.resolve("a.png")); // an already-listed file goes away between pages
+
+        var second = source.list(new ai.andalus.pinisi.api.SourcePageRequest(first.nextCursor(), 2));
+        assertEquals(java.util.List.of("c.png", "d.png"), second.items().stream().map(o -> o.sourceKey()).toList(),
+                "no still-present file may be skipped, or reconciliation would delete it from the index");
+        assertNull(second.nextCursor());
+    }
+    @Test void pagesAreOrderedByKeyAndCoverEveryObjectExactlyOnce() throws Exception {
+        Files.createDirectories(temp.resolve("z"));
+        for (String name : new String[]{"m.png", "a.png", "z/1.png", "z/0.png", "b-c.png"}) Files.write(temp.resolve(name), new byte[]{1});
+        var source = new LocalFileSystemImageSource("photos", temp);
+        var keys = new java.util.ArrayList<String>();
+        String cursor = null;
+        do {
+            var page = source.list(new ai.andalus.pinisi.api.SourcePageRequest(cursor, 2));
+            page.items().forEach(o -> keys.add(o.sourceKey()));
+            cursor = page.nextCursor();
+        } while (cursor != null);
+        assertEquals(java.util.List.of("a.png", "b-c.png", "m.png", "z/0.png", "z/1.png"), keys);
+    }
+    @Test void rejectsCursorsItDidNotIssue() throws Exception {
+        Files.write(temp.resolve("a.png"), new byte[]{1});
+        var source = new LocalFileSystemImageSource("photos", temp);
+        assertThrows(IllegalArgumentException.class,
+                () -> source.list(new ai.andalus.pinisi.api.SourcePageRequest("not-a-cursor", 10)));
+    }
     @Test void rejectsAssetsFromAnotherSource() throws Exception {
         var source = new LocalFileSystemImageSource("photos", temp);
         var other = new ai.andalus.pinisi.api.Asset("x","default","other","a.png",MediaType.IMAGE,
