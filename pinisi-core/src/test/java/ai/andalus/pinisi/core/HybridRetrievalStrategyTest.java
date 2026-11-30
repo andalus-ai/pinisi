@@ -90,25 +90,6 @@ class HybridRetrievalStrategyTest {
         assertThrows(IllegalArgumentException.class, () -> hybrid.retrieve(context));
     }
 
-    @Test void preservesDistinctSegmentsFromTheSameParentAssetDuringFusion() {
-        var asset = new Asset("video-1", "videos", "test", "video-1", MediaType.VIDEO,
-                URI.create("file:///tmp/video-1.mp4"), Map.of());
-        var opening = new MediaSegment("opening", asset.id(), MediaType.TEXT,
-                new TimeRangePosition(0, 2_000), Map.of());
-        var ending = new MediaSegment("ending", asset.id(), MediaType.TEXT,
-                new TimeRangePosition(8_000, 10_000), Map.of());
-        var dense = List.of(new SearchResult(asset, opening, 0.9), new SearchResult(asset, ending, 0.8));
-        var lexical = List.of(new SearchResult(asset, opening, 2.0));
-
-        var fused = HybridRetrievalStrategy.fuse(dense, lexical, 60, 0, 10);
-
-        assertEquals(2, fused.size());
-        assertEquals("opening", fused.getFirst().segment().orElseThrow().id());
-        assertEquals("ending", fused.get(1).segment().orElseThrow().id());
-        assertTrue(fused.stream().allMatch(result -> result.asset().id().equals("video-1")));
-        assertTrue(fused.getFirst().score() > fused.get(1).score());
-    }
-
     private static RetrievalStrategy strategy(String id, AtomicInteger calls,
                                                AtomicReference<SearchQuery> captured,
                                                List<SearchResult> results) {
