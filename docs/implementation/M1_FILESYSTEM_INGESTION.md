@@ -10,6 +10,9 @@
 ## Provider contract
 The filesystem connector does not decode image pixels or create embeddings. An implementation of ImageEmbeddingProvider owns decoding/preprocessing and model inference. The stream is opened per asset and closed by the ingestion service after the provider returns.
 
+## Source connector contract alignment
+The filesystem source now exposes paginated object discovery, metadata/version inspection by source key, stream opening by key, and native byte-range reads. Its version token combines file modification time and size and is a change-detection hint, not a cryptographic content fingerprint. Filesystem pagination uses a deterministic sorted listing with an offset cursor; a concurrently mutating directory is not a snapshot-isolated listing.
+
 ## Current limitations
 This is a synchronous first slice. It does not yet persist checkpoints, detect content changes beyond rediscovery, schedule retries, watch directories, or store vectors durably. A production source identity should be configured uniquely per root. The initial collection ID is default in this prototype and will become explicit configuration before the first release.
 

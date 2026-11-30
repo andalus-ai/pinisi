@@ -16,6 +16,16 @@ A source object is identified by its stable source ID and object key within a co
 
 A changed source version is distinct ingestion work. The checkpoint identity should be deterministic for the source, collection, object key, and source version so retries converge on the same work item while a changed version receives a new checkpoint.
 
+## Source connector contract
+The MediaSource SPI separates object discovery, metadata inspection, and content access:
+
+- `list(SourcePageRequest)` returns a bounded `SourcePage` with an opaque next cursor. Consumers pass the cursor back unchanged.
+- `stat(sourceKey)` inspects one object without opening its content and returns typed metadata, size, modification time, and source version when available.
+- `open(sourceKey)` returns a caller-owned stream. The caller must close it.
+- `openRange(sourceKey, ByteRange)` reads a zero-based byte range with a positive length. Providers should use native range requests or seekable channels rather than downloading the full object.
+
+`SourceVersion` is optional when the provider cannot supply a trustworthy revision. Do not manufacture a content hash from an ETag or assume modification timestamps are globally unique. Legacy `discover()` and `open(Asset)` adapters remain for compatibility; their default implementations may eagerly enumerate the source and should not be used by large-source connectors.
+
 ## Checkpoints and recovery
 IngestionCheckpoint is immutable progress for one source object version. It records the processing stage, an opaque stage/source cursor, status, revision, update time, and an optional failure summary. IngestionCheckpointStore is the provider-neutral persistence SPI:
 
