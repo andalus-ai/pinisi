@@ -1,22 +1,35 @@
 # Lexical indexes
 
 Pinisi separates extracted searchable text from the original media asset. A
-`LexicalDocument` associates a stable document ID, parent `Asset`, extracted
-text and optional metadata. The text may come from document extraction, OCR,
-captions, tags or speech transcripts; it is derived index content, not a copy
-of the original media object.
+`LexicalDocument` associates a stable document ID, parent `Asset`, optional
+`MediaSegment`, extracted text and optional metadata. The text may come from
+document extraction, OCR, captions, tags or speech transcripts; it is derived
+index content, not a copy of the original media object. A parent asset can
+therefore own multiple lexical documents, each tied to a different temporal or
+structural segment.
 
 ## SPI contract
 
 `LexicalIndex` is collection-scoped and participates in collection lifecycle
 cleanup through `CollectionDataStore`. Implementations provide single/batch
-upsert, document deletion, count, collection deletion and search with target
-modality constraints, exact metadata filters and offset pagination.
+upsert, document deletion, asset-scoped deletion of all child documents,
+count, collection deletion and search with target modality constraints,
+exact metadata filters and offset pagination.
 
 Document IDs are scoped to a collection. Replacing a document must remove its
 old terms before publishing the new representation. Batch writes validate the
-complete batch before making it visible. Collection deletion must be
-idempotent.
+complete batch before making it visible. Collection and asset deletion must
+be idempotent. The default asset-deletion SPI method fails explicitly when a
+provider has not implemented it, rather than leaving segment records behind.
+
+## Modality and position
+
+The parent asset modality is the search target modality and must be enabled
+for the collection. The segment modality describes the indexed representation
+and may differ. For example, transcript text is a TEXT segment positioned on
+an AUDIO or VIDEO asset timeline; a document chunk may be a TEXT segment with
+a structural page/chunk position. Search by target asset modality returns the
+parent asset and the exact matched segment.
 
 ## BM25 baseline
 
@@ -30,9 +43,9 @@ implicit behavior.
 BM25 scores are relevance scores, not probabilities and not directly
 comparable to dense cosine scores. The in-memory implementation computes
 collection-level document frequency and average document length, filters
-candidate documents by asset modality and metadata, then ranks deterministically.
-It is intended for tests and embedded development, not durable production
-storage.
+candidate documents by parent asset modality and metadata, then ranks
+deterministically. It is intended for tests and embedded development, not
+durable production storage.
 
 ## Lifecycle visibility
 
