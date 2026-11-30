@@ -5,7 +5,8 @@ import java.util.Objects;
 
 /**
  * A searchable part of an original asset. Segment identity is scoped by the
- * parent asset; the segment stores provenance and position, not copied media.
+ * parent asset; its modality describes the indexed representation and may
+ * differ from the original asset modality (for example transcript text on video).
  */
 public record MediaSegment(String id, String assetId, MediaType mediaType,
                            SegmentPosition position, Map<String, String> metadata) {
@@ -15,11 +16,6 @@ public record MediaSegment(String id, String assetId, MediaType mediaType,
         Objects.requireNonNull(mediaType, "mediaType");
         Objects.requireNonNull(position, "position");
         metadata = metadata == null ? Map.of() : Map.copyOf(metadata);
-
-        if (position instanceof TimeRangePosition
-                && mediaType != MediaType.AUDIO && mediaType != MediaType.VIDEO) {
-            throw new IllegalArgumentException("Time ranges are only valid for AUDIO or VIDEO segments");
-        }
     }
 
     public String qualifiedId() {
