@@ -7,8 +7,6 @@ import ai.andalus.pinisi.api.SearchResult;
 import ai.andalus.pinisi.api.TextContent;
 import ai.andalus.pinisi.spi.RetrievalContext;
 import ai.andalus.pinisi.spi.RetrievalStrategy;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,15 +34,13 @@ public final class Bm25LexicalRetrievalStrategy implements RetrievalStrategy {
             List<LexicalMatch> matches = index.search(context.collection(), text,
                     query.targetModalities(), query.metadataFilters(), 0, candidateLimit);
             for (LexicalMatch match : matches) {
-                var asset = match.document().asset();
-                fused.merge(asset.id(), new SearchResult(asset, match.score()),
-                        (left, right) -> left.score() >= right.score() ? left : right);
+                var document = match.document();
+                SearchResultAggregation.add(fused, document.asset(), document.segment(), match.score(),
+                        query.resultGranularity());
             }
         }
 
-        List<SearchResult> ranked = new ArrayList<>(fused.values());
-        ranked.sort(Comparator.comparingDouble(SearchResult::score).reversed()
-                .thenComparing(result -> result.asset().id()));
+        List<SearchResult> ranked = SearchResultAggregation.ranked(fused);
         return ranked.stream().skip(query.offset()).limit(query.limit()).toList();
     }
 
