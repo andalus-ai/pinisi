@@ -54,6 +54,36 @@ class ResultGranularityTest {
                 .map(result -> result.segment().orElseThrow().id()).toList());
     }
 
+    @Test void lexicalIndexAggregatesBeforeApplyingAssetPagination() {
+        var space = new EmbeddingSpace("granularity-test", "test", "model", "1", 3, "cosine");
+        var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
+        var collection = catalog.create(new CollectionDefinition("media", "Media", "", space,
+                java.util.Set.of(MediaType.VIDEO), Map.of()));
+        var index = new InMemoryBm25LexicalIndex();
+        Asset asset = video();
+        MediaSegment first = new MediaSegment("s1", asset.id(), MediaType.TEXT,
+                new TimeRangePosition(0, 1000), Map.of());
+        MediaSegment second = new MediaSegment("s2", asset.id(), MediaType.TEXT,
+                new TimeRangePosition(1000, 2000), Map.of());
+        Asset another = new Asset("video-2", "media", "source", "other.mp4", MediaType.VIDEO,
+                URI.create("file:///media/other.mp4"), Map.of());
+        MediaSegment third = new MediaSegment("s3", another.id(), MediaType.TEXT,
+                new TimeRangePosition(0, 1000), Map.of());
+        index.upsertAll(collection, List.of(
+                new LexicalDocument("doc-1", asset, first, "harbor lighthouse", Map.of()),
+                new LexicalDocument("doc-2", asset, second, "harbor ships", Map.of()),
+                new LexicalDocument("doc-3", another, third, "harbor port", Map.of())));
+
+        var assetHits = index.search(collection, "harbor", java.util.Set.of(MediaType.VIDEO),
+                Map.of(), ResultGranularity.ASSET, 0, 2);
+        var segmentHits = index.search(collection, "harbor", java.util.Set.of(MediaType.VIDEO),
+                Map.of(), ResultGranularity.SEGMENT, 0, 3);
+
+        assertEquals(2, assetHits.size());
+        assertEquals(2, assetHits.stream().map(hit -> hit.document().asset().id()).distinct().count());
+        assertEquals(3, segmentHits.size());
+    }
+
     @Test void hybridAssetModeStillCollapsesSegmentsToParentAsset() {
         SearchResult first = segment("s1", 0, 0.8);
         SearchResult sibling = segment("s2", 1000, 0.7);
