@@ -27,8 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class IngestionServiceTest {
-    private static final String COLLECTION = "photos";
-    private static final EmbeddingSpace SPACE = new EmbeddingSpace("space-1", "test", "model", "1", 3, "cosine");
+    static final String COLLECTION = "photos";
+    static final EmbeddingSpace SPACE = new EmbeddingSpace("space-1", "test", "model", "1", 3, "cosine");
 
     private FakeSource source;
     private FakeProvider provider;
@@ -409,7 +409,7 @@ class IngestionServiceTest {
     }
 
     /** Strictly increasing clock so checkpoint recency is deterministic. */
-    private static final class TickingClock extends Clock {
+    static final class TickingClock extends Clock {
         private Instant now = Instant.parse("2026-06-01T00:00:00Z");
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return this; }
@@ -417,7 +417,7 @@ class IngestionServiceTest {
     }
 
     /** Paginated in-memory source with opaque cursors, version control and fault injection. */
-    private static final class FakeSource implements MediaSource {
+    static final class FakeSource implements MediaSource {
         private final String id;
         private final TreeMap<String, Entry> objects = new TreeMap<>();
         private final Map<String, AtomicInteger> opens = new HashMap<>();
@@ -464,7 +464,7 @@ class IngestionServiceTest {
     }
 
     /** Deterministic embedding: the first three payload bytes become the vector. */
-    private static final class FakeProvider implements MultimodalEmbeddingProvider {
+    static final class FakeProvider implements MultimodalEmbeddingProvider {
         final AtomicInteger embedCalls = new AtomicInteger();
         volatile boolean failOnMarker;
         volatile CountDownLatch gate;
@@ -496,7 +496,7 @@ class IngestionServiceTest {
         }
     }
 
-    private static class DelegatingCheckpointStore implements IngestionCheckpointStore {
+    static class DelegatingCheckpointStore implements IngestionCheckpointStore {
         private final IngestionCheckpointStore delegate;
         DelegatingCheckpointStore(IngestionCheckpointStore delegate) { this.delegate = delegate; }
         @Override public boolean create(IngestionCheckpoint c) { return delegate.create(c); }
