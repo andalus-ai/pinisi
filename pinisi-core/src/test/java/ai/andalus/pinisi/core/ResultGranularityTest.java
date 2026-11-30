@@ -84,6 +84,38 @@ class ResultGranularityTest {
         assertEquals(3, segmentHits.size());
     }
 
+    @Test void rerankingPreservesDistinctSegmentHitsFromTheSameAsset() {
+        var space = new EmbeddingSpace("rerank-granularity-test", "test", "model", "1", 3, "cosine");
+        var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
+        var collection = catalog.create(new CollectionDefinition("media", "Media", "", space,
+                java.util.Set.of(MediaType.VIDEO), Map.of()));
+        var query = new SearchQuery("media",
+                List.of(new EmbeddingInput("q", new TextContent("harbor"))),
+                java.util.Set.of(MediaType.VIDEO), 2, ResultGranularity.SEGMENT);
+        var context = new ai.andalus.pinisi.spi.RetrievalContext(collection, query,
+                new InMemoryBm25LexicalIndex());
+        SearchResult first = segment("s1", 0, 0.8);
+        SearchResult sibling = segment("s2", 1000, 0.7);
+        ai.andalus.pinisi.spi.RetrievalStrategy retrieval = new ai.andalus.pinisi.spi.RetrievalStrategy() {
+            @Override public String id() { return "segment-test"; }
+            @Override public List<SearchResult> retrieve(ai.andalus.pinisi.spi.RetrievalContext ignored) {
+                return List.of(first, sibling);
+            }
+        };
+        ai.andalus.pinisi.spi.Reranker reranker = new ai.andalus.pinisi.spi.Reranker() {
+            @Override public String id() { return "segment-order"; }
+            @Override public List<SearchResult> rerank(ai.andalus.pinisi.spi.RetrievalContext ignored,
+                                                        List<SearchResult> candidates) {
+                return List.of(candidates.get(1), candidates.get(0));
+            }
+        };
+
+        var results = new RerankingRetrievalStrategy(retrieval, reranker, 2).retrieve(context);
+
+        assertEquals(List.of("s2", "s1"), results.stream()
+                .map(result -> result.segment().orElseThrow().id()).toList());
+    }
+
     @Test void hybridAssetModeStillCollapsesSegmentsToParentAsset() {
         SearchResult first = segment("s1", 0, 0.8);
         SearchResult sibling = segment("s2", 1000, 0.7);
