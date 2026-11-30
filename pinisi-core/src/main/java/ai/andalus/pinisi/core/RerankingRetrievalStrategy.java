@@ -78,10 +78,10 @@ public final class RerankingRetrievalStrategy implements RetrievalStrategy {
     }
 
     private static void validatePermutation(List<SearchResult> candidates, List<SearchResult> reranked) {
-        java.util.Map<String, ai.andalus.pinisi.api.Asset> expected = new java.util.HashMap<>();
+        java.util.Map<String, SearchResult> expected = new java.util.HashMap<>();
         for (SearchResult candidate : candidates) {
             Objects.requireNonNull(candidate, "retrieval strategy returned a null candidate");
-            if (expected.putIfAbsent(candidate.hitId(), candidate.asset()) != null) {
+            if (expected.putIfAbsent(candidate.hitId(), candidate) != null) {
                 throw new IllegalStateException("retrieval strategy returned duplicate hit "
                         + candidate.hitId());
             }
@@ -94,12 +94,12 @@ public final class RerankingRetrievalStrategy implements RetrievalStrategy {
             if (!actual.add(hitId)) {
                 throw new IllegalStateException("reranker returned duplicate hit " + hitId);
             }
-            ai.andalus.pinisi.api.Asset original = expected.get(hitId);
+            SearchResult original = expected.get(hitId);
             if (original == null) {
                 throw new IllegalStateException("reranker introduced an unknown hit " + hitId);
             }
-            if (!original.equals(result.asset())) {
-                throw new IllegalStateException("reranker must preserve the original asset for " + hitId);
+            if (!original.asset().equals(result.asset()) || !original.segment().equals(result.segment())) {
+                throw new IllegalStateException("reranker must preserve the original asset and segment for " + hitId);
             }
         }
         if (!actual.equals(expected.keySet())) {
