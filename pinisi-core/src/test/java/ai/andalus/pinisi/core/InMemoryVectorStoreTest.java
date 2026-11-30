@@ -94,16 +94,8 @@ class InMemoryVectorStoreTest {
 
     @Test void indexesSegmentVectorsAndDeletesAllRepresentationsByParentAsset() {
         var store = new InMemoryVectorStore();
-        var collection = collection("images", SPACE);
-        var asset = asset("images", "video-1", MediaType.VIDEO);
-        var segment = new MediaSegment("shot-1", asset.id(), MediaType.TEXT,
-                new TimeRangePosition(2_000, 4_000), Map.of("caption", "opening"));
-        var segmentVector = new VectorRecord("segment-vector", asset, segment,
-                new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 0, 0}), Map.of());
-        var assetVector = new VectorRecord("asset-vector", asset,
-                new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0, 1, 0}), Map.of());
-
-        var videoCollection = collection("videos", SPACE);
+        var videoCollection = new DefaultCollectionCatalog(new InMemoryCollectionStore()).create(
+                new CollectionDefinition("videos", "videos", "", SPACE, Set.of(MediaType.VIDEO), Map.of()));
         var videoAsset = asset("videos", "video-1", MediaType.VIDEO);
         var videoSegment = new MediaSegment("shot-1", videoAsset.id(), MediaType.TEXT,
                 new TimeRangePosition(2_000, 4_000), Map.of("caption", "opening"));
