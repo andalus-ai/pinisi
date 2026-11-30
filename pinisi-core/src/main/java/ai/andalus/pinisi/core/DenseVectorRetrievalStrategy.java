@@ -58,7 +58,7 @@ public final class DenseVectorRetrievalStrategy implements RetrievalStrategy {
         for (MediaType target : request.targetModalities()) {
             for (var input : request.inputs()) {
                 var matches = context.requireVectors().search(collection, queryVectors.get(input.id()), target,
-                        request.metadataFilters(), 0, candidateLimit);
+                        request.metadataFilters(), request.resultGranularity(), 0, candidateLimit);
                 for (var match : matches) {
                     var record = match.record();
                     SearchResultAggregation.add(fused, record.asset(), record.segment(), match.score(),
