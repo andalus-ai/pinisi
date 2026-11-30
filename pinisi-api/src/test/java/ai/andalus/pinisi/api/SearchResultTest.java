@@ -30,12 +30,17 @@ class SearchResultTest {
     }
 
     @Test
-    void rejectsSegmentFromAnotherAssetOrModality() {
+    void permitsExtractedModalityToDifferFromOriginalAssetModality() {
+        var transcript = new MediaSegment("transcript-1", "asset-1", MediaType.TEXT,
+                new TimeRangePosition(1_000, 2_000), Map.of());
+        var result = new SearchResult(asset(), transcript, 0.8);
+        assertEquals(MediaType.TEXT, result.segment().orElseThrow().mediaType());
+    }
+
+    @Test
+    void rejectsSegmentFromAnotherAsset() {
         var otherAsset = new MediaSegment("shot-2", "another-asset", MediaType.VIDEO,
                 new TimeRangePosition(0, 1_000), Map.of());
-        var wrongModality = new MediaSegment("chunk-1", "asset-1", MediaType.AUDIO,
-                new TimeRangePosition(0, 1_000), Map.of());
         assertThrows(IllegalArgumentException.class, () -> new SearchResult(asset(), otherAsset, 0.5));
-        assertThrows(IllegalArgumentException.class, () -> new SearchResult(asset(), wrongModality, 0.5));
     }
 }
