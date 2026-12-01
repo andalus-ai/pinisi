@@ -10,6 +10,8 @@ import ai.andalus.pinisi.api.EmbeddingRequest;
 import ai.andalus.pinisi.api.EmbeddingVector;
 import ai.andalus.pinisi.api.IngestionCheckpoint;
 import ai.andalus.pinisi.api.IngestionCheckpointStatus;
+import ai.andalus.pinisi.api.MediaProcessingException;
+import ai.andalus.pinisi.api.ProcessedMedia;
 import ai.andalus.pinisi.api.SourceObject;
 import ai.andalus.pinisi.api.SourcePage;
 import ai.andalus.pinisi.api.SourcePageRequest;
@@ -19,6 +21,7 @@ import ai.andalus.pinisi.api.VectorRecord;
 import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.IngestionCheckpointStore;
 import ai.andalus.pinisi.spi.LexicalIndex;
+import ai.andalus.pinisi.spi.MediaProcessor;
 import ai.andalus.pinisi.spi.MediaSource;
 import ai.andalus.pinisi.spi.VectorStore;
 
@@ -31,6 +34,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -87,6 +91,7 @@ public final class IngestionService {
     private final MediaProcessingService mediaProcessing;
     private final VectorStore vectors;
     private final LexicalIndex lexicalIndex;
+    private final MediaProcessor processor;
     private final IngestionCheckpointStore checkpoints;
     private final Clock clock;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
@@ -102,14 +107,20 @@ public final class IngestionService {
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, LexicalIndex lexicalIndex,
                             IngestionCheckpointStore checkpoints, Clock clock) {
-        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock,
-                MediaProcessingService.defaults());
+        this(providerId, collections, embeddings, vectors, lexicalIndex, null, checkpoints, clock);
     }
 
+    /**
+     * @param processor optional; when it supports an object's media type, the provider receives the
+     *                  processor's normalized content instead of the raw bytes, the processor's extracted
+     *                  metadata is merged into the asset metadata, and the processor id is recorded as
+     *                  provenance on the vector. A processor rejection fails that object only. Changing a
+     *                  processor's configuration changes what the vectors mean, so it belongs in a new
+     *                  embedding space or collection.
+     */
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
-                            VectorStore vectors, LexicalIndex lexicalIndex,
-                            IngestionCheckpointStore checkpoints, Clock clock,
-                            MediaProcessingService mediaProcessing) {
+                            VectorStore vectors, LexicalIndex lexicalIndex, MediaProcessor processor,
+                            IngestionCheckpointStore checkpoints, Clock clock) {
         if (providerId == null || providerId.isBlank()) throw new IllegalArgumentException("providerId must not be blank");
         this.providerId = providerId;
         this.collections = Objects.requireNonNull(collections, "collections");
@@ -117,6 +128,7 @@ public final class IngestionService {
         this.mediaProcessing = Objects.requireNonNull(mediaProcessing, "mediaProcessing");
         this.vectors = Objects.requireNonNull(vectors, "vectors");
         this.lexicalIndex = lexicalIndex;
+        this.processor = processor;
         this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
@@ -222,11 +234,22 @@ public final class IngestionService {
             }
             if (data == null) data = readBounded(source, object, options.maxObjectBytes());
 
-            Asset asset = assetFor(collection, source, object);
-            EmbeddingVector vector = embed(collection, object, data);
-            vectors.upsert(collection, new VectorRecord(asset.id() + "#asset", asset, vector,
-                    Map.of("sourceId", source.id(), "sourceKey", object.sourceKey(),
-                            "sourceVersion", version.kind() + ":" + version.value())));
+            String contentType = object.metadata().getOrDefault("contentType", "application/octet-stream");
+            BinaryContent content = new BinaryContent(object.mediaType(), contentType, data);
+            Map<String, String> assetMetadata = object.metadata();
+            Map<String, String> provenance = new LinkedHashMap<>(Map.of("sourceId", source.id(),
+                    "sourceKey", object.sourceKey(), "sourceVersion", version.kind() + ":" + version.value()));
+            if (processor != null && processor.supports(object.mediaType())) {
+                ProcessedMedia processed = processor.process(object.mediaType(), contentType, data);
+                content = processed.content();
+                assetMetadata = new LinkedHashMap<>(object.metadata());
+                assetMetadata.putAll(processed.metadata());
+                provenance.put("processor", processor.id());
+            }
+
+            Asset asset = assetFor(collection, source, object, assetMetadata);
+            EmbeddingVector vector = embed(collection, content);
+            vectors.upsert(collection, new VectorRecord(asset.id() + "#asset", asset, vector, provenance));
             checkpoint = advance(checkpoint, IngestionCheckpointStatus.COMPLETED, STAGE_INDEXED, null);
             counters.indexed++;
             retireSuperseded(previous, checkpoint.id()); // swallows its own failures; nothing after COMPLETED can throw
@@ -315,9 +338,8 @@ public final class IngestionService {
         }
     }
 
-    private EmbeddingVector embed(CollectionDescriptor collection, SourceObject object, byte[] data) throws IOException {
-        EmbeddingRequest request = new EmbeddingRequest(
-                List.of(new EmbeddingInput("object", mediaProcessing.process(object, data), object.metadata())),
+    private EmbeddingVector embed(CollectionDescriptor collection, BinaryContent content) {
+        EmbeddingRequest request = new EmbeddingRequest(List.of(new EmbeddingInput("object", content)),
                 collection.definition().embeddingSpace().id(), Map.of());
         return embeddings.embed(providerId, request).results().getFirst().embedding();
     }
@@ -349,7 +371,8 @@ public final class IngestionService {
         return null;
     }
 
-    private Asset assetFor(CollectionDescriptor collection, MediaSource source, SourceObject object) {
+    private Asset assetFor(CollectionDescriptor collection, MediaSource source, SourceObject object,
+                           Map<String, String> metadata) {
         URI uri = object.uri();
         if (uri == null) {
             try {
@@ -359,7 +382,7 @@ public final class IngestionService {
             }
         }
         return new Asset(assetId(collection.id(), source.id(), object.sourceKey()), collection.id(), source.id(),
-                object.sourceKey(), object.mediaType(), uri, object.metadata());
+                object.sourceKey(), object.mediaType(), uri, metadata);
     }
 
     /** Stable across runs and processes; the same id a connector would derive for the same key. */
@@ -390,6 +413,10 @@ public final class IngestionService {
     }
 
     private static String describe(Throwable failure) {
+        if (failure instanceof MediaProcessingException rejected) {
+            String text = rejected.reason() + ": " + rejected.getMessage();
+            return text.length() > 500 ? text.substring(0, 500) : text;
+        }
         String message = failure.getMessage();
         String text = failure.getClass().getSimpleName() + (message == null || message.isBlank() ? "" : ": " + message);
         return text.length() > 500 ? text.substring(0, 500) : text;

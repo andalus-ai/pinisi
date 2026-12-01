@@ -385,6 +385,67 @@ class IngestionServiceTest {
         assertEquals(1, checkpointStore.listByCollection(COLLECTION).size());
     }
 
+    // ---- media processing ----------------------------------------------------------------------
+
+    /** Replaces every payload with {7,7,7} and reports what it "saw"; rejects payloads starting with 99. */
+    static final class FakeProcessor implements ai.andalus.pinisi.spi.MediaProcessor {
+        final AtomicInteger calls = new AtomicInteger();
+        volatile boolean supportsImages = true;
+        @Override public String id() { return "fake-processor"; }
+        @Override public boolean supports(MediaType type) { return supportsImages && type == MediaType.IMAGE; }
+        @Override public ProcessedMedia process(MediaType type, String contentType, byte[] data) {
+            calls.incrementAndGet();
+            if (data[0] == 99) throw new MediaProcessingException(MediaProcessingException.Reason.CORRUPT, "not a real image");
+            return new ProcessedMedia(new BinaryContent(MediaType.IMAGE, "image/png", new byte[]{7, 7, 7}),
+                    Map.of("image.width", "123", "image.sawContentType", String.valueOf(contentType)));
+        }
+    }
+
+    private IngestionService serviceWith(ai.andalus.pinisi.spi.MediaProcessor processor) {
+        var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        return new IngestionService("test", catalog, executor, vectors, lexical, processor, checkpointStore, new TickingClock());
+    }
+
+    @Test void theProviderSeesTheProcessedContentAndTheAssetCarriesTheExtractedFacts() throws Exception {
+        seed(1);
+        var processor = new FakeProcessor();
+
+        var report = serviceWith(processor).ingest(COLLECTION, source);
+
+        assertEquals(1, report.indexed());
+        assertArrayEquals(new float[]{7, 7, 7}, storedVector("img-1.png"), "the vector comes from the normalized bytes, not the raw ones");
+        var record = vectors.search(collection, query(), 10).getFirst().record();
+        assertEquals("123", record.asset().metadata().get("image.width"));
+        assertEquals("image/png", record.asset().metadata().get("image.sawContentType"), "processor got the source's content type as a hint");
+        assertEquals("fake-processor", record.metadata().get("processor"), "provenance names the processor");
+        assertEquals("image/png", record.asset().metadata().get("contentType"), "source metadata is kept");
+    }
+
+    @Test void aProcessorRejectionFailsThatObjectAloneWithItsReasonInTheReport() throws Exception {
+        seed(2);
+        source.put("broken.png", new byte[]{99, 1, 1}, "v1");
+
+        var report = serviceWith(new FakeProcessor()).ingest(COLLECTION, source);
+
+        assertEquals(2, report.indexed());
+        assertEquals(1, report.failed());
+        assertEquals("broken.png", report.failures().getFirst().sourceKey());
+        assertEquals("CORRUPT: not a real image", report.failures().getFirst().message());
+        assertEquals(IngestionCheckpointStatus.FAILED, checkpointStore.listIncomplete().getFirst().status());
+    }
+
+    @Test void aProcessorThatDoesNotSupportTheTypeIsNotUsed() throws Exception {
+        seed(1);
+        var processor = new FakeProcessor();
+        processor.supportsImages = false;
+
+        serviceWith(processor).ingest(COLLECTION, source);
+
+        assertEquals(0, processor.calls.get());
+        assertArrayEquals(new float[]{1, 2, 3}, storedVector("img-1.png"), "raw bytes reach the provider");
+        assertNull(vectors.search(collection, query(), 10).getFirst().record().metadata().get("processor"));
+    }
+
     // ---- collection lifecycle ------------------------------------------------------------------
 
     @Test void deletingAndRecreatingACollectionReindexesEverything(@org.junit.jupiter.api.io.TempDir java.nio.file.Path journalDir) throws Exception {

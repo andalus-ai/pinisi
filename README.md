@@ -61,6 +61,7 @@ A checkpoint-backed Aljabr integration and persistent vector store are not yet b
 - Durable embedded stores: `FileCollectionStore`, `FileIngestionCheckpointStore` (one atomically replaced file per record) and `FileVectorStore` (write-ahead log replayed into an in-memory index). All pass the shared testkit contracts and recover from torn writes. Limits: `FileVectorStore` keeps the whole index in RAM, searches by brute-force scan, and allows one owner per directory; the other two list by reading every record. Register `CheckpointCollectionData` with the lifecycle coordinator so deleting a collection also drops its checkpoints.
 - **Do not mix durable checkpoints with an in-memory vector store**: after a restart every object would look indexed while the index is empty.
 - `LocalFileSystemImageSource`: local image folders with key-based pagination, symlink and path-escape protection.
+- `pinisi-processor-image` (optional, JDK-only): treats images as untrusted input. It rejects decompression bombs from the header before allocating pixels, applies EXIF orientation, flattens transparency, scales to the size your provider wants, and strips source metadata. Supports PNG, JPEG, GIF, BMP and TIFF; WebP/HEIC/AVIF are not supported. Pass an `ImageProcessor` to `IngestionService`; details and limits in `docs/integrations/IMAGE_PROCESSOR.md`.
 
 ### Try it
 
@@ -68,7 +69,7 @@ A checkpoint-backed Aljabr integration and persistent vector store are not yet b
 
 ```
 mvn -q -DskipTests package
-java -cp "pinisi-api/target/classes:pinisi-spi/target/classes:pinisi-core/target/classes:pinisi-connector-filesystem/target/classes:pinisi-example/target/classes" \
+java -cp "pinisi-api/target/classes:pinisi-spi/target/classes:pinisi-core/target/classes:pinisi-connector-filesystem/target/classes:pinisi-processor-image/target/classes:pinisi-example/target/classes" \
   ai.andalus.pinisi.example.ImageSearchExample [IMAGE_DIR [COLOUR]]
 ```
 

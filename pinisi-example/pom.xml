@@ -6,6 +6,7 @@
   <dependencies>
     <dependency><groupId>ai.andalus.pinisi</groupId><artifactId>pinisi-core</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>ai.andalus.pinisi</groupId><artifactId>pinisi-connector-filesystem</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>ai.andalus.pinisi</groupId><artifactId>pinisi-processor-image</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
   </dependencies>
 </project>

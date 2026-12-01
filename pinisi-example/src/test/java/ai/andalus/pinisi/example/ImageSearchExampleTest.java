@@ -53,7 +53,7 @@ class ImageSearchExampleTest {
         var hits = search("red", log);
 
         assertEquals(1, hits.size());
-        assertTrue(log.toString().contains("failed: broken.png"), log.toString());
+        assertTrue(log.toString().contains("failed: broken.png -> UNSUPPORTED_FORMAT"), log.toString());
     }
 
     @Test void textTheDemoProviderCannotRepresentIsRejectedNotEmbeddedAsNoise() throws Exception {
