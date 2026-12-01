@@ -209,6 +209,54 @@ class IngestionServiceTest {
         assertEquals(4, checkpointStore.listByCollection(COLLECTION).size());
     }
 
+    @Test void aRepeatedPaginationCursorFailsClosedAndNeverReconciles() throws Exception {
+        seed(3);
+        service().ingest(COLLECTION, source);
+        source.remove("img-3.png");
+
+        MediaSource looping = new MediaSource() {
+            @Override public String id() { return source.id(); }
+            @Override public SourcePage list(SourcePageRequest request) throws IOException {
+                SourcePage page = source.list(request);
+                return request.cursor() != null && page.nextCursor() != null
+                        ? new SourcePage(page.items(), request.cursor()) : page;
+            }
+            @Override public InputStream open(String sourceKey) throws IOException {
+                return source.open(sourceKey);
+            }
+        };
+
+        assertThrows(IOException.class, () -> service().ingest(COLLECTION, looping,
+                IngestionService.Options.defaults().withPageSize(1)));
+
+        assertEquals(3, vectors.count(COLLECTION), "an incomplete listing must not remove unseen assets");
+        assertEquals(3, checkpointStore.listByCollection(COLLECTION).size());
+    }
+
+    @Test void duplicateSourceKeysAcrossPagesFailClosedAndNeverReconcile() throws Exception {
+        seed(3);
+        service().ingest(COLLECTION, source);
+        source.remove("img-3.png");
+        SourceObject repeated = source.list(SourcePageRequest.first(1)).items().getFirst();
+
+        MediaSource duplicate = new MediaSource() {
+            @Override public String id() { return source.id(); }
+            @Override public SourcePage list(SourcePageRequest request) {
+                return request.cursor() == null
+                        ? new SourcePage(List.of(repeated), "next")
+                        : new SourcePage(List.of(repeated), null);
+            }
+            @Override public InputStream open(String sourceKey) throws IOException {
+                return source.open(sourceKey);
+            }
+        };
+
+        assertThrows(IOException.class, () -> service().ingest(COLLECTION, duplicate));
+
+        assertEquals(3, vectors.count(COLLECTION), "duplicate keys invalidate the listing before reconciliation");
+        assertEquals(3, checkpointStore.listByCollection(COLLECTION).size());
+    }
+
     @Test void aFailedDeletionKeepsCheckpointsSoTheNextRunRetries() throws Exception {
         seed(2);
         service().ingest(COLLECTION, source);

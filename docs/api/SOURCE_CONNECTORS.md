@@ -22,4 +22,4 @@ The original `discover()` and `open(Asset)` methods remain as compatibility hook
 - Do not assume ETags are content hashes.
 - Streams are caller-owned; never retain or close them after returning.
 - Range reads must never return bytes beyond the requested range.
-- Listing cursors are opaque; providers should document consistency behavior when the source changes during pagination.
+- Listing cursors are opaque; providers should document consistency behavior when the source changes during pagination. Consumers must fail closed if a cursor repeats or a source key appears more than once in one listing; an invalid listing is incomplete and must never trigger deletion reconciliation.
