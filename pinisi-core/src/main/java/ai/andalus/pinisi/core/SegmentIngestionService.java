@@ -138,7 +138,7 @@ public final class SegmentIngestionService {
                 .filter(result -> result.inputId().equals("segment"))
                 .map(EmbeddingResult::embedding).findFirst()
                 .orElseThrow(() -> new IOException("Embedding response omitted input id 'segment'"));
-        Map<String, String> provenance = provenance(asset, object, version);
+        Map<String, String> provenance = provenance(asset, object, version, segment);
         vectors.upsert(collection, new VectorRecord(vectorId(asset, segment), asset, segment, vector, provenance));
         if (lexical != null && content instanceof TextContent text) {
             lexical.upsert(collection, new LexicalDocument(lexicalId(asset, segment), asset, segment,
@@ -165,12 +165,12 @@ public final class SegmentIngestionService {
         return asset.id() + "#lexical#" + digest(segment.qualifiedId());
     }
 
-    private static Map<String, String> provenance(Asset asset, SourceObject object, SourceVersion version) {
+    private static Map<String, String> provenance(Asset asset, SourceObject object, SourceVersion version, MediaSegment segment) {
         Map<String, String> values = new LinkedHashMap<>();
         values.put("sourceId", asset.sourceId());
         values.put("sourceKey", object.sourceKey());
         values.put("sourceVersion", version.kind() + ":" + version.value());
-        values.put("segmentId", asset.id() + "/" + object.sourceKey());
+        values.put("segmentId", segment.qualifiedId());
         return Map.copyOf(values);
     }
 
