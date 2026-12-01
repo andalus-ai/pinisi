@@ -5,7 +5,6 @@ import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.IngestionCheckpointStore;
 import ai.andalus.pinisi.spi.LexicalIndex;
 import ai.andalus.pinisi.spi.MediaSource;
-import ai.andalus.pinisi.spi.SegmentSink;
 import ai.andalus.pinisi.spi.VectorStore;
 
 import java.io.IOException;
@@ -18,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 
 /**
  * Connects streaming segment extraction to embedding and index persistence.
@@ -78,17 +78,23 @@ public final class SegmentIngestionService {
 
         String checkpointId = IngestionService.checkpointId(collection.id(), source.id(), object.sourceKey(), version);
         IngestionCheckpoint checkpoint = acquire(checkpointId, collection, source, object, version);
-        if (checkpoint == null) return new Result(checkpointId, 0, true);
+        if (checkpoint == null) {
+            IngestionCheckpoint existing = checkpoints.find(checkpointId).orElse(null);
+            return existing != null && existing.status() == IngestionCheckpointStatus.COMPLETED
+                    ? new Result(checkpointId, 0, true, false)
+                    : new Result(checkpointId, 0, false, true);
+        }
 
-        long[] indexed = {0};
         IngestionCheckpoint[] current = {checkpoint};
         try {
+            if (options.cancelled().getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                throw new CancellationException("Segment ingestion was cancelled");
+            }
             long emitted = processing.process(source, object, asset, options.maxInputBytes(),
                     options.maxSegments(), options.cancelled(), processed -> {
                         indexSegment(collection, asset, object, version, processed);
                         current[0] = advance(current[0], IngestionCheckpointStatus.IN_PROGRESS,
                                 STAGE_INDEXED, processed.segment().qualifiedId(), null);
-                        indexed[0]++;
                     });
             current[0] = advance(current[0], IngestionCheckpointStatus.COMPLETED,
                     STAGE_COMPLETED, current[0].cursor(), null);
@@ -209,5 +215,5 @@ public final class SegmentIngestionService {
         public static Options defaults() { return new Options(512L * 1024 * 1024, 100_000, () -> false); }
     }
 
-    public record Result(String checkpointId, long indexedSegments, boolean unchanged) { }
+    public record Result(String checkpointId, long indexedSegments, boolean unchanged, boolean contended) { }
 }
