@@ -72,6 +72,9 @@ public final class SegmentIngestionService {
                 || asset.mediaType() != object.mediaType()) {
             throw new IllegalArgumentException("Asset, collection, source and source object identities must agree");
         }
+        if (object.version() != null && !object.version().equals(version)) {
+            throw new IllegalArgumentException("Supplied source version does not match source object metadata");
+        }
         if (!collection.definition().indexedModalities().contains(asset.mediaType())) {
             throw new IllegalArgumentException("Collection does not index asset modality " + asset.mediaType());
         }
@@ -140,6 +143,9 @@ public final class SegmentIngestionService {
                 List.of(new EmbeddingInput("segment", content, segment.metadata())),
                 collection.definition().embeddingSpace().id(), Map.of());
         EmbeddingResponse response = embeddings.embed(providerId, request);
+        if (response.results().size() != 1 || !response.results().getFirst().inputId().equals("segment")) {
+            throw new IOException("Embedding response must contain exactly the requested segment input");
+        }
         EmbeddingVector vector = response.results().stream()
                 .filter(result -> result.inputId().equals("segment"))
                 .map(EmbeddingResult::embedding).findFirst()
