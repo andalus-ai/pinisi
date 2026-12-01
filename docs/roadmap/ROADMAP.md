@@ -17,16 +17,17 @@ This roadmap describes intended milestones, not implemented features. Release re
 - [x] Implement engine orchestration and collection lifecycle (collection catalog, lifecycle coordinator, retrieval service and strategies, restartable `IngestionService`).
 - [x] Implement filesystem source connector (images only; key-based pagination).
 - [x] Implement in-memory vector provider for tests.
-- [ ] Implement metadata persistence (collections, assets) beyond the in-memory stores.
+- [x] Implement durable collection metadata (`FileCollectionStore`). Asset metadata lives with the vector records in `FileVectorStore`.
 - [ ] Complete a checkpoint-backed end-to-end provider path (the optional Aljabr text adapter is implemented; runner registration and model-loading integration remain host responsibilities).
 - [ ] Implement image processing and text-to-image retrieval.
 - [x] Add provider contract tests and a reproducible example (`pinisi-example`, demo colour provider).
 - [ ] Add checkpoint-backed (real model) integration tests.
 
 ## M2 — Persistent indexing and production ingestion
-- [ ] Add a persistent vector backend.
-- [ ] Add durable job state, checkpoints, retries and cancellation.
-- [x] Add incremental update/delete reconciliation (in `IngestionService`; durability depends on a durable checkpoint store, which does not exist yet).
+- [x] Add an embedded durable vector store (`FileVectorStore`: write-ahead log replayed into memory; crash-safe, single-owner, brute-force search, RAM-bound).
+- [ ] Add a scalable persistent vector backend (ANN index, larger than memory, shared by several processes).
+- [x] Add durable checkpoints, retries and cancellation (`FileIngestionCheckpointStore`; cross-process coordination of concurrent writers is still missing: no leases).
+- [x] Add incremental update/delete reconciliation (`IngestionService`; collection deletion also drops checkpoints via `CheckpointCollectionData`).
 - [ ] Add REST server and CLI.
 - [ ] Add operational metrics, health checks and limits.
 

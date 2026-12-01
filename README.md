@@ -54,10 +54,12 @@ The architecture foundation is documented in [PR #1](https://github.com/andalus-
 
 A checkpoint-backed Aljabr integration and persistent vector store are not yet bundled. AQLI remains a separate optional serving/runtime integration.
 
-### What works today (all in-memory)
+### What works today
 
 - Collections with lifecycle and deletion journaling, in-memory dense (cosine) and BM25 lexical indexes, dense/lexical/hybrid (RRF) retrieval with reranking, and asset- or segment-granularity results.
-- `IngestionService`: pages a `MediaSource` into a collection with idempotent, restartable, checkpointed ingestion; changed objects are re-embedded, objects that disappear from a complete listing are removed from the indexes, one bad object fails alone, and runs support cancellation and progress. Checkpoints and indexes are **in-memory**, so nothing survives a process restart yet.
+- `IngestionService`: pages a `MediaSource` into a collection with idempotent, restartable, checkpointed ingestion; changed objects are re-embedded, objects that disappear from a complete listing are removed from the indexes, one bad object fails alone, and runs support cancellation and progress. Pair it with the durable stores below and ingestion survives restarts and crashes; with the in-memory stores nothing does.
+- Durable embedded stores: `FileCollectionStore`, `FileIngestionCheckpointStore` (one atomically replaced file per record) and `FileVectorStore` (write-ahead log replayed into an in-memory index). All pass the shared testkit contracts and recover from torn writes. Limits: `FileVectorStore` keeps the whole index in RAM, searches by brute-force scan, and allows one owner per directory; the other two list by reading every record. Register `CheckpointCollectionData` with the lifecycle coordinator so deleting a collection also drops its checkpoints.
+- **Do not mix durable checkpoints with an in-memory vector store**: after a restart every object would look indexed while the index is empty.
 - `LocalFileSystemImageSource`: local image folders with key-based pagination, symlink and path-escape protection.
 
 ### Try it

@@ -30,6 +30,12 @@ public final class InMemoryVectorStore implements VectorStore {
 
     @Override
     public synchronized void upsertAll(CollectionDescriptor collection, Collection<VectorRecord> batch) {
+        var validated = validateBatch(collection, batch);
+        for (VectorRecord record : validated) records.put(new Key(collection.id(), record.id()), record);
+    }
+
+    /** Validates a whole batch without applying it; durable wrappers log only batches that pass this. */
+    List<VectorRecord> validateBatch(CollectionDescriptor collection, Collection<VectorRecord> batch) {
         Objects.requireNonNull(collection, "collection");
         Objects.requireNonNull(batch, "records");
         var validated = new ArrayList<VectorRecord>(batch.size());
@@ -39,7 +45,31 @@ public final class InMemoryVectorStore implements VectorStore {
             if (!ids.add(record.id())) throw new IllegalArgumentException("Duplicate vector id in batch: " + record.id());
             validated.add(record);
         }
-        for (VectorRecord record : validated) records.put(new Key(collection.id(), record.id()), record);
+        return validated;
+    }
+
+    /** Re-inserts a record that was validated when it was first written (log replay has no descriptor). */
+    synchronized void restore(VectorRecord record) {
+        records.put(new Key(record.collectionId(), record.id()), record);
+    }
+
+    synchronized boolean contains(String collectionId, String vectorId) {
+        return records.containsKey(new Key(collectionId, vectorId));
+    }
+
+    synchronized long assetRecordCount(String collectionId, String assetId) {
+        return records.entrySet().stream().filter(e -> e.getKey().collectionId.equals(collectionId))
+                .filter(e -> e.getValue().asset().id().equals(assetId)).count();
+    }
+
+    synchronized long size() { return records.size(); }
+
+    /** All live records in a deterministic order (collection, then vector id). */
+    synchronized List<VectorRecord> snapshot() {
+        return records.entrySet().stream()
+                .sorted(java.util.Map.Entry.<Key, VectorRecord>comparingByKey(
+                        java.util.Comparator.comparing((Key k) -> k.collectionId).thenComparing(k -> k.vectorId)))
+                .map(java.util.Map.Entry::getValue).toList();
     }
 
     @Override
