@@ -27,7 +27,7 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - An **asset** represents one original logical object in a source.
 - A **segment** represents a searchable part of an asset (for example a video interval, audio interval, document page/chunk, or image region).
 - Segment IDs are unique within their parent asset; use the asset ID and segment ID together as the qualified identity.
-- Segment positions are typed and expressed in the original asset coordinate system. Use half-open ranges and explicit units; never store an ambiguous bare offset. A segment's indexed modality may differ from its parent asset modality (for example, transcript text positioned on a video timeline).
+- Segment positions are typed and expressed in the original asset coordinate system. Use half-open ranges and explicit units; never store an ambiguous bare offset. A segment's indexed modality may differ from its parent asset modality (for example transcript text positioned on a video timeline).
 - Search results always retain parent asset identity and may additionally identify the matched segment and position.
 - Vector and lexical index records may represent either an asset or one of its segments. Keep representation modality distinct from parent asset modality; target filtering is by parent asset, while embedding compatibility is checked against the representation.
 - Asset-scoped deletion must remove every indexed representation owned by the asset, including all segments, without affecting other assets or collections.
