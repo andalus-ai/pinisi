@@ -58,7 +58,8 @@ import java.util.regex.Pattern;
  * <h2>Security posture</h2>
  * Loopback by default; any other bind requires a bearer token (see {@link RuntimeConfig}). The token is compared in
  * constant time. Request bodies are size-capped, must be {@code application/json} and strict UTF-8. Ingestion is limited
- * to allow-listed roots. Responses never contain server file paths, source URIs or embeddings, and internal errors
+ * to allow-listed roots. Responses never contain server file paths (the data directory and allowed roots are redacted
+ * from failure text; a job only echoes the path its own caller sent), source URIs or embeddings, and internal errors
  * return only a reference id (details go to the server log). No CORS headers are sent: browsers on other origins cannot
  * call the API.
  */
@@ -311,7 +312,7 @@ public final class PinisiServer implements AutoCloseable {
         return json;
     }
 
-    private static Map<String, Object> jobJson(View job) {
+    private Map<String, Object> jobJson(View job) {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("id", job.id());
         json.put("collectionId", job.collectionId());
@@ -338,10 +339,10 @@ public final class PinisiServer implements AutoCloseable {
             report.put("failed", r.failed());
             report.put("complete", r.complete());
             report.put("cancelled", r.cancelled());
-            report.put("failures", r.failures().stream().map(f -> Map.of("sourceKey", f.sourceKey(), "message", f.message())).toList());
+            report.put("failures", r.failures().stream().map(f -> Map.of("sourceKey", f.sourceKey(), "message", workspace.redact(f.message()))).toList());
             json.put("report", report);
         }
-        json.put("error", job.error());
+        json.put("error", workspace.redact(job.error()));
         return json;
     }
 

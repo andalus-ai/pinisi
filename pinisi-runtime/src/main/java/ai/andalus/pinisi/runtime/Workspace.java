@@ -246,6 +246,24 @@ public final class Workspace implements AutoCloseable {
         return search.search(query);
     }
 
+    /**
+     * Removes server-side locations (the data directory and every allowed root) from free text before it leaves the
+     * process. Failure messages are built from exception text, and many I/O exceptions put an absolute path in theirs.
+     */
+    public String redact(String text) {
+        if (text == null) return null;
+        List<Path> secrets = new ArrayList<>(lexicalRoots);
+        secrets.addAll(realRoots);
+        secrets.add(config.dataDir().toAbsolutePath().normalize());
+        secrets.sort((a, b) -> Integer.compare(b.toString().length(), a.toString().length())); // longest first
+        String result = text;
+        for (Path secret : secrets) {
+            String path = secret.toString();
+            if (!path.isEmpty() && !path.equals("/")) result = result.replace(path, "<server-path>");
+        }
+        return result;
+    }
+
     public RuntimeConfig config() { return config; }
 
     /** Stops accepting jobs, cancels running ones (they resume from their checkpoints next time) and releases the data directory. */
