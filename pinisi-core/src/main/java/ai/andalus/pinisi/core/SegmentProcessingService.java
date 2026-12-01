@@ -103,7 +103,11 @@ public final class SegmentProcessingService {
             if (length == 0) return 0;
             checkCancelled(cancelled);
             if (eof) return -1;
-            if (count == maximum) return read() == -1 ? -1 : 1;
+            if (count == maximum) {
+                int extra = super.read();
+                if (extra < 0) { eof = true; return -1; }
+                throw new IOException("Source exceeds the " + maximum + " byte processing limit");
+            }
             int allowed = (int) Math.min(length, maximum - count);
             int read = super.read(bytes, offset, allowed);
             if (read < 0) eof = true;

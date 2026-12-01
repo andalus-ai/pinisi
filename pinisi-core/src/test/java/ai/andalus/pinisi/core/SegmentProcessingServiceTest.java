@@ -37,11 +37,7 @@ class SegmentProcessingServiceTest {
     }
 
     @Test void rejectsSourceLargerThanConfiguredBound() {
-        SegmentMediaProcessor processor = processor((asset, sink) -> {
-            while (inputReadOneByte()) { /* test processor consumes the stream through helper below */ }
-        });
-        // Use a processor that drains the actual stream.
-        processor = new SegmentMediaProcessor() {
+        SegmentMediaProcessor processor = new SegmentMediaProcessor() {
             @Override public String id() { return "drain"; }
             @Override public boolean supports(MediaType type) { return type == MediaType.VIDEO; }
             @Override public void process(Asset asset, java.io.InputStream input,
