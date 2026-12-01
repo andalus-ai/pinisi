@@ -84,6 +84,7 @@ public final class IngestionService {
     private final CollectionCatalog collections;
     private final String providerId;
     private final EmbeddingExecutor embeddings;
+    private final MediaProcessingService mediaProcessing;
     private final VectorStore vectors;
     private final LexicalIndex lexicalIndex;
     private final IngestionCheckpointStore checkpoints;
@@ -92,7 +93,7 @@ public final class IngestionService {
 
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, IngestionCheckpointStore checkpoints) {
-        this(providerId, collections, embeddings, vectors, null, checkpoints, Clock.systemUTC());
+        this(providerId, collections, embeddings, vectors, null, checkpoints, Clock.systemUTC(), MediaProcessingService.defaults());
     }
 
     /**
@@ -101,10 +102,19 @@ public final class IngestionService {
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, LexicalIndex lexicalIndex,
                             IngestionCheckpointStore checkpoints, Clock clock) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock,
+                MediaProcessingService.defaults());
+    }
+
+    public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
+                            VectorStore vectors, LexicalIndex lexicalIndex,
+                            IngestionCheckpointStore checkpoints, Clock clock,
+                            MediaProcessingService mediaProcessing) {
         if (providerId == null || providerId.isBlank()) throw new IllegalArgumentException("providerId must not be blank");
         this.providerId = providerId;
         this.collections = Objects.requireNonNull(collections, "collections");
         this.embeddings = Objects.requireNonNull(embeddings, "embeddings");
+        this.mediaProcessing = Objects.requireNonNull(mediaProcessing, "mediaProcessing");
         this.vectors = Objects.requireNonNull(vectors, "vectors");
         this.lexicalIndex = lexicalIndex;
         this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
@@ -150,22 +160,14 @@ public final class IngestionService {
         }
 
         Set<String> seenKeys = new HashSet<>();
-        Set<String> requestedCursors = new HashSet<>();
         String cursor = null;
         boolean cancelled = false;
         do {
             if (isCancelled(options)) { cancelled = true; break; }
-            if (cursor != null && !requestedCursors.add(cursor)) {
-                throw new IOException("MediaSource " + source.id()
-                        + " repeated a pagination cursor; refusing an incomplete listing");
-            }
             SourcePage page = source.list(new SourcePageRequest(cursor, options.pageSize()));
             for (SourceObject object : page.items()) {
                 if (isCancelled(options)) { cancelled = true; break; }
-                if (!seenKeys.add(object.sourceKey())) {
-                    throw new IOException("MediaSource " + source.id()
-                            + " returned duplicate source key: " + object.sourceKey());
-                }
+                seenKeys.add(object.sourceKey());
                 counters.discovered++;
                 processObject(collection, source, object, existing.getOrDefault(object.sourceKey(), List.of()),
                         options, counters);
@@ -306,9 +308,8 @@ public final class IngestionService {
     }
 
     private EmbeddingVector embed(CollectionDescriptor collection, SourceObject object, byte[] data) {
-        String contentType = object.metadata().getOrDefault("contentType", "application/octet-stream");
         EmbeddingRequest request = new EmbeddingRequest(
-                List.of(new EmbeddingInput("object", new BinaryContent(object.mediaType(), contentType, data))),
+                List.of(new EmbeddingInput("object", mediaProcessing.process(object, data), object.metadata())),
                 collection.definition().embeddingSpace().id(), Map.of());
         return embeddings.embed(providerId, request).results().getFirst().embedding();
     }
