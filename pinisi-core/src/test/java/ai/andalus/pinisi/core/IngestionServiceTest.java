@@ -91,6 +91,27 @@ class IngestionServiceTest {
         assertEquals(MediaType.IMAGE, record.embedding().modality());
     }
 
+    @Test void injectedMediaProcessorContributesMetadataAndProvenance() throws Exception {
+        seed(1);
+        var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        var processor = new ai.andalus.pinisi.spi.MediaProcessor() {
+            @Override public String id() { return "test-image-normalizer"; }
+            @Override public boolean supports(MediaType type) { return type == MediaType.IMAGE; }
+            @Override public ProcessedMedia process(MediaType type, String contentType, byte[] data) {
+                return new ProcessedMedia(new BinaryContent(type, "image/normalized", new byte[]{7, 8, 9}),
+                        Map.of("image.normalized", "true"));
+            }
+        };
+        var configured = new IngestionService("test", catalog, executor, vectors, lexical,
+                processor, checkpointStore, new TickingClock());
+
+        configured.ingest(COLLECTION, source);
+
+        var record = vectors.search(collection, query(), 10).getFirst().record();
+        assertEquals("true", record.asset().metadata().get("image.normalized"));
+        assertEquals("test-image-normalizer", record.metadata().get("processor"));
+    }
+
     @Test void secondRunOverUnchangedSourceDoesNoWork() throws Exception {
         seed(4);
         service().ingest(COLLECTION, source);
