@@ -19,7 +19,7 @@ A changed source version is distinct ingestion work. The checkpoint identity sho
 ## Source connector contract
 The MediaSource SPI separates object discovery, metadata inspection, and content access:
 
-- `list(SourcePageRequest)` returns a bounded `SourcePage` with an opaque next cursor. Consumers pass the cursor back unchanged.
+- `list(SourcePageRequest)` returns a bounded `SourcePage` with an opaque next cursor. Consumers pass the cursor back unchanged, detect repeated cursors and duplicate source keys, and treat either condition as an incomplete listing.
 - `stat(sourceKey)` inspects one object without opening its content and returns typed metadata, size, modification time, and source version when available.
 - `open(sourceKey)` returns a caller-owned stream. The caller must close it.
 - `openRange(sourceKey, ByteRange)` reads a zero-based byte range with a positive length. Providers should use native range requests or seekable channels rather than downloading the full object.
