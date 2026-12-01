@@ -52,7 +52,7 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Long-running jobs need status, progress, cancellation, retry/recovery semantics, and durable state in production runtimes.
 - Detect source changes using provider version identifiers/ETags where available and content fingerprints as appropriate.
 - Process large audio/video using streaming or bounded-memory techniques; do not require whole-media buffering.
-- Processing extracts normalized representations, metadata, and segments. Persistence/indexing is a separate concern.
+- Processing extracts normalized representations, metadata, and segments. Persistence/indexing is a separate concern. Keep media decoding/normalization out of `IngestionService`; add modality-specific processors through the SPI and keep the core orchestration facade thin.
 - Deletion and source tombstones must propagate to all relevant indexes.
 - Respect source permissions and avoid returning inaccessible objects.
 
