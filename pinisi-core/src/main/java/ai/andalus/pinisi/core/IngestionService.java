@@ -160,14 +160,22 @@ public final class IngestionService {
         }
 
         Set<String> seenKeys = new HashSet<>();
+        Set<String> requestedCursors = new HashSet<>();
         String cursor = null;
         boolean cancelled = false;
         do {
             if (isCancelled(options)) { cancelled = true; break; }
+            if (cursor != null && !requestedCursors.add(cursor)) {
+                throw new IOException("MediaSource " + source.id()
+                        + " repeated a pagination cursor; refusing an incomplete listing");
+            }
             SourcePage page = source.list(new SourcePageRequest(cursor, options.pageSize()));
             for (SourceObject object : page.items()) {
                 if (isCancelled(options)) { cancelled = true; break; }
-                seenKeys.add(object.sourceKey());
+                if (!seenKeys.add(object.sourceKey())) {
+                    throw new IOException("MediaSource " + source.id()
+                            + " returned duplicate source key: " + object.sourceKey());
+                }
                 counters.discovered++;
                 processObject(collection, source, object, existing.getOrDefault(object.sourceKey(), List.of()),
                         options, counters);

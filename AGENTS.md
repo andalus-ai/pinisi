@@ -64,7 +64,7 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Search should support modality constraints, metadata filters, result limits, and pagination.
 
 ## Source connector contracts
-- Source discovery is paginated with opaque provider cursors; callers must not parse or synthesize provider cursors.
+- Source discovery is paginated with opaque provider cursors; callers must not parse or synthesize provider cursors. Ingestion must detect cursor cycles and duplicate source keys, fail the listing closed, and never reconcile deletions from an invalid listing.
 - Source metadata inspection is separate from opening content. Use stable source keys, typed source versions, and optional metadata rather than forcing downloads for change detection.
 - Media reads are streams. Byte-range reads use zero-based offsets and positive lengths, and providers should use native seek/range operations where available.
 - Keep connector-specific credentials, URI schemes, pagination tokens, and metadata out of public domain types.
