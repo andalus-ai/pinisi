@@ -19,7 +19,7 @@ A changed source version is distinct ingestion work. The checkpoint identity sho
 ## Source connector contract
 The MediaSource SPI separates object discovery, metadata inspection, and content access:
 
-- `list(SourcePageRequest)` returns a bounded `SourcePage` with an opaque next cursor. Consumers pass the cursor back unchanged.
+- `list(SourcePageRequest)` returns a bounded `SourcePage` with an opaque next cursor. Consumers pass the cursor back unchanged, detect repeated cursors and duplicate source keys, and treat either condition as an incomplete listing.
 - `stat(sourceKey)` inspects one object without opening its content and returns typed metadata, size, modification time, and source version when available.
 - `open(sourceKey)` returns a caller-owned stream. The caller must close it.
 - `openRange(sourceKey, ByteRange)` reads a zero-based byte range with a positive length. Providers should use native range requests or seekable channels rather than downloading the full object.
@@ -48,6 +48,9 @@ When a source object changes, reprocess affected representations and reconcile s
 Jobs need identifiers, states (queued, running, succeeded, partially succeeded, failed, cancelled), progress counters, timestamps, error summaries, cancellation and retry policy. Production runtimes persist job state and checkpoints. A process crash must not silently mark an incomplete job as complete.
 
 ## Media processing
+
+`IngestionService` delegates payload normalization to a modality-specific `MediaProcessor` selected by `MediaProcessingService`. The SPI receives source metadata and bounded object bytes, and returns typed `EmbeddingContent`; it does not own embedding generation or index writes. The default registry converts UTF-8 text sources to `TextContent` and passes other modalities through as `BinaryContent`. Custom image/audio/video/document processors can replace these defaults without changing ingestion orchestration. This first processor contract emits one embedding input per source object; segment-producing processors will be introduced with the segment indexing pipeline.
+
 - Images: decode safely, normalize according to provider requirements, preserve dimensions/orientation and optional regions.
 - Audio: inspect codec/sample rate/channels/duration; resample/segment only according to provider requirements; preserve source timestamps.
 - Video: inspect container/streams, sample frames by configurable policy (time interval, scene change or adaptive sampling), extract audio independently, preserve timestamp alignment and segment-to-asset links.
