@@ -29,8 +29,9 @@ This roadmap describes intended milestones, not implemented features. Release re
 - [ ] Add a scalable persistent vector backend (ANN index, larger than memory, shared by several processes).
 - [x] Add durable checkpoints, retries and cancellation (`FileIngestionCheckpointStore`; cross-process coordination of concurrent writers is still missing: no leases).
 - [x] Add incremental update/delete reconciliation (`IngestionService`; collection deletion also drops checkpoints via `CheckpointCollectionData`).
-- [ ] Add REST server and CLI.
-- [ ] Add operational metrics, health checks and limits.
+- [x] Add REST server and CLI (`pinisi-runtime`, see `docs/api/REST_API.md`: bearer-token auth, loopback by default, allow-listed ingestion roots, cancellable jobs).
+- [ ] Add operational metrics (health check and request/ingestion limits exist; there is no metrics endpoint yet).
+- [ ] Add TLS, per-client quotas and rate limiting to the runtime (today: put a reverse proxy in front).
 
 ## M3 — Audio, video and document retrieval
 - [ ] Add audio processing, segmentation and temporal positions.
