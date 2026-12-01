@@ -23,7 +23,7 @@ public final class MediaProcessingService {
     public EmbeddingContent process(SourceObject source, byte[] content) throws java.io.IOException {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(content, "content");
-        EmbeddingContent result = processors.require(source.mediaType()).process(source, content);
+        EmbeddingContent result = processors.require(source.mediaType()).process(source, content.clone());
         if (result == null) throw new IllegalStateException("Media processor returned null for " + source.sourceKey());
         if (result.mediaType() != source.mediaType())
             throw new IllegalStateException("Media processor for " + source.mediaType() + " returned content for " + result.mediaType());

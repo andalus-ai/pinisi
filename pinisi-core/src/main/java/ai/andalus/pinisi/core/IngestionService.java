@@ -307,7 +307,7 @@ public final class IngestionService {
         }
     }
 
-    private EmbeddingVector embed(CollectionDescriptor collection, SourceObject object, byte[] data) {
+    private EmbeddingVector embed(CollectionDescriptor collection, SourceObject object, byte[] data) throws IOException {
         EmbeddingRequest request = new EmbeddingRequest(
                 List.of(new EmbeddingInput("object", mediaProcessing.process(object, data), object.metadata())),
                 collection.definition().embeddingSpace().id(), Map.of());
