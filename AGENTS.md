@@ -27,7 +27,7 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - An **asset** represents one original logical object in a source.
 - A **segment** represents a searchable part of an asset (for example a video interval, audio interval, document page/chunk, or image region).
 - Segment IDs are unique within their parent asset; use the asset ID and segment ID together as the qualified identity.
-- Segment positions are typed and expressed in the original asset coordinate system. Use half-open ranges and explicit units; never store an ambiguous bare offset. A segment's indexed modality may differ from its parent asset modality (for example, transcript text positioned on a video timeline).
+- Segment positions are typed and expressed in the original asset coordinate system. Use half-open ranges and explicit units; never store an ambiguous bare offset. A segment's indexed modality may differ from its parent asset modality (for example transcript text positioned on a video timeline).
 - Search results always retain parent asset identity and may additionally identify the matched segment and position.
 - Vector and lexical index records may represent either an asset or one of its segments. Keep representation modality distinct from parent asset modality; target filtering is by parent asset, while embedding compatibility is checked against the representation.
 - Asset-scoped deletion must remove every indexed representation owned by the asset, including all segments, without affecting other assets or collections.
@@ -52,7 +52,7 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Long-running jobs need status, progress, cancellation, retry/recovery semantics, and durable state in production runtimes.
 - Detect source changes using provider version identifiers/ETags where available and content fingerprints as appropriate.
 - Process large audio/video using streaming or bounded-memory techniques; do not require whole-media buffering.
-- Processing extracts normalized representations, metadata, and segments. Persistence/indexing is a separate concern. Keep media decoding/normalization out of `IngestionService`; select optional asset-level processors through `MediaProcessingService` and `MediaProcessorRegistry`; this compatibility SPI returns `ProcessedMedia`. Multi-segment streaming processors use the separate `SegmentMediaProcessor` SPI and emit one `ProcessedSegment` at a time through `SegmentSink`. `SegmentProcessingService` owns and closes source streams, enforces byte/segment bounds and cancellation, and validates segment-to-asset ownership. Keep processors independent of embedding execution and index persistence; the sink is the composition boundary. Keep the core orchestration facade thin.
+- Processing extracts normalized representations, metadata, and segments. Persistence/indexing is a separate concern. Keep media decoding/normalization out of `IngestionService`; select optional asset-level processors through `MediaProcessingService` and `MediaProcessorRegistry`; this compatibility SPI returns `ProcessedMedia`. Multi-segment streaming processors use the separate `SegmentMediaProcessor` SPI and emit one `ProcessedSegment` at a time through `SegmentSink`. `SegmentProcessingService` owns and closes source streams, enforces byte/segment bounds and cancellation, and validates segment-to-asset ownership. `SegmentIngestionService` composes that stream with embedding execution and vector/optional lexical upserts; deterministic segment record IDs make retries converge, and checkpoints advance only after writes complete. Processors remain independent of embedding and persistence. Segment IDs must be stable across retries. Removed-segment reconciliation across changed source versions is not yet provided by this first ingestion bridge; do not claim full replacement semantics until a durable segment-manifest/replacement contract exists. Keep core orchestration facades thin.
 - Deletion and source tombstones must propagate to all relevant indexes.
 - Respect source permissions and avoid returning inaccessible objects.
 
@@ -86,7 +86,6 @@ Pinisi is not an agent framework, vector database, or RAG-only library. It must 
 - Test failure, cancellation, retry, duplicate ingestion, changed source objects, deleted objects, and partial indexing.
 - Document required native binaries, codecs, model files, licenses, and platform limitations.
 - Keep examples runnable and minimal.
-- Do not claim a feature is implemented merely because an interface or roadmap entry exists.
 
 ## Documentation expectations
 Architecture decisions belong in `docs/architecture/`; API contracts in `docs/api/`; ingestion and retrieval details in their respective directories. Update docs and examples when public contracts change.
