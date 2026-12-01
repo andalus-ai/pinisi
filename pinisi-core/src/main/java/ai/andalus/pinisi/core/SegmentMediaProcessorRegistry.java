@@ -17,6 +17,9 @@ public final class SegmentMediaProcessorRegistry {
         EnumMap<MediaType, SegmentMediaProcessor> registered = new EnumMap<>(MediaType.class);
         for (SegmentMediaProcessor processor : processors) {
             Objects.requireNonNull(processor, "processor");
+            if (processor.id() == null || processor.id().isBlank()) {
+                throw new IllegalArgumentException("segment processor id must not be blank");
+            }
             for (MediaType type : MediaType.values()) {
                 if (processor.supports(type) && registered.putIfAbsent(type, processor) != null) {
                     throw new IllegalArgumentException("A segment processor is already registered for " + type);

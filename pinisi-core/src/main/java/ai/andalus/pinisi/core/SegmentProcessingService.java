@@ -1,7 +1,6 @@
 package ai.andalus.pinisi.core;
 
 import ai.andalus.pinisi.api.Asset;
-import ai.andalus.pinisi.api.MediaType;
 import ai.andalus.pinisi.api.ProcessedSegment;
 import ai.andalus.pinisi.api.SourceObject;
 import ai.andalus.pinisi.spi.MediaSource;
@@ -40,8 +39,9 @@ public final class SegmentProcessingService {
         Objects.requireNonNull(sink, "sink");
         if (maxInputBytes < 1) throw new IllegalArgumentException("maxInputBytes must be positive");
         if (maxSegments < 1) throw new IllegalArgumentException("maxSegments must be positive");
-        if (!asset.sourceId().equals(source.id()) || !asset.sourceKey().equals(object.sourceKey())) {
-            throw new IllegalArgumentException("Asset must identify the supplied source object");
+        if (!asset.sourceId().equals(source.id()) || !asset.sourceKey().equals(object.sourceKey())
+                || asset.mediaType() != object.mediaType()) {
+            throw new IllegalArgumentException("Asset must identify the supplied source object and modality");
         }
         SegmentMediaProcessor processor = processors.find(object.mediaType())
                 .orElseThrow(() -> new IllegalArgumentException("No segment processor for " + object.mediaType()));
