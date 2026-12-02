@@ -59,7 +59,7 @@ public final class HybridRetrievalStrategy implements RetrievalStrategy {
                 request.targetModalities(), request.metadataFilters(), 0, candidateLimit,
                 request.resultGranularity());
         RetrievalContext candidateContext = new RetrievalContext(context.providerId(), context.collection(),
-                candidateQuery, context.embeddings(), context.vectors(), context.lexicalIndex());
+                candidateQuery, context.embeddings(), context.vectors(), context.lexicalIndex(), context.segmentManifests());
 
         List<SearchResult> denseCandidates = dense.retrieve(candidateContext);
         List<SearchResult> lexicalCandidates = lexical.retrieve(candidateContext);

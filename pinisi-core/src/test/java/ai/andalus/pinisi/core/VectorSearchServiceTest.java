@@ -114,6 +114,29 @@ class VectorSearchServiceTest {
         assertEquals("image-b", results.getFirst().asset().id());
     }
 
+
+    @Test void passesManifestStoreIntoRetrievalContextWhenConfigured() {
+        var catalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
+        catalog.create(new CollectionDefinition("photos", "Photos", "", SPACE, Set.of(MediaType.IMAGE), Map.of()));
+        var provider = new TestEmbeddingProvider(Set.of(new EmbeddingPair(MediaType.TEXT, MediaType.IMAGE)));
+        var embeddings = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        var manifests = new InMemorySegmentManifestStore();
+        var captured = new AtomicReference<RetrievalContext>();
+        RetrievalStrategy strategy = new RetrievalStrategy() {
+            @Override public String id() { return "manifest-context-test"; }
+            @Override public List<SearchResult> retrieve(RetrievalContext context) {
+                captured.set(context);
+                return List.of();
+            }
+        };
+        var service = new VectorSearchService(provider.id(), catalog, embeddings, new InMemoryVectorStore(),
+                null, strategy, manifests);
+        service.search(new SearchQuery("photos",
+                List.of(new EmbeddingInput("q", new TextContent("a photo"))),
+                Set.of(MediaType.IMAGE), 1));
+        assertSame(manifests, captured.get().segmentManifests());
+    }
+
     private static VectorRecord recordWithMetadata(String id, MediaType modality, float[] values,
                                                    Map<String, String> metadata) {
         var asset = new Asset(id, "photos", "test", id, modality,
