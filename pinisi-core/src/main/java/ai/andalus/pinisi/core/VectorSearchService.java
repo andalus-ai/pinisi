@@ -37,6 +37,13 @@ public final class VectorSearchService {
         this(providerId, collections, embeddings, vectors, null, new DenseVectorRetrievalStrategy());
     }
 
+    /** Dense search with active segment-generation visibility enabled. */
+    public VectorSearchService(String providerId, CollectionCatalog collections,
+                               MultimodalEmbeddingService embeddings, VectorStore vectors,
+                               SegmentManifestStore segmentManifests) {
+        this(providerId, collections, embeddings, vectors, null, new DenseVectorRetrievalStrategy(), segmentManifests);
+    }
+
     /** Backward-compatible constructor for explicitly selected dense strategies. */
     public VectorSearchService(String providerId, CollectionCatalog collections,
                                EmbeddingExecutor embeddings, VectorStore vectors,
@@ -48,6 +55,12 @@ public final class VectorSearchService {
     public VectorSearchService(CollectionCatalog collections, LexicalIndex lexicalIndex,
                                RetrievalStrategy strategy) {
         this(null, collections, null, null, lexicalIndex, strategy, null);
+    }
+
+    /** Lexical-only search with active segment-generation visibility enabled. */
+    public VectorSearchService(CollectionCatalog collections, LexicalIndex lexicalIndex,
+                               RetrievalStrategy strategy, SegmentManifestStore segmentManifests) {
+        this(null, collections, null, null, lexicalIndex, strategy, segmentManifests);
     }
 
     /** Constructor for dense, lexical, or hybrid strategies with their required resources. */
