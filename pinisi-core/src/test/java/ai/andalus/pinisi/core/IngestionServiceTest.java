@@ -239,8 +239,7 @@ class IngestionServiceTest {
             @Override public String id() { return source.id(); }
             @Override public SourcePage list(SourcePageRequest request) throws IOException {
                 SourcePage page = source.list(request);
-                return request.cursor() != null && page.nextCursor() != null
-                        ? new SourcePage(page.items(), request.cursor()) : page;
+                return request.cursor() != null ? new SourcePage(page.items(), request.cursor()) : page;
             }
             @Override public InputStream open(String sourceKey) throws IOException {
                 return source.open(sourceKey);
