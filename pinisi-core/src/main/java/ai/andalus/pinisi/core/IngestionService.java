@@ -23,6 +23,7 @@ import ai.andalus.pinisi.spi.IngestionCheckpointStore;
 import ai.andalus.pinisi.spi.LexicalIndex;
 import ai.andalus.pinisi.spi.MediaProcessor;
 import ai.andalus.pinisi.spi.MediaSource;
+import ai.andalus.pinisi.spi.SegmentManifestStore;
 import ai.andalus.pinisi.spi.VectorStore;
 
 import java.io.IOException;
@@ -92,6 +93,7 @@ public final class IngestionService {
     private final VectorStore vectors;
     private final LexicalIndex lexicalIndex;
     private final IngestionCheckpointStore checkpoints;
+    private final SegmentManifestStore manifests;
     private final Clock clock;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
@@ -127,6 +129,18 @@ public final class IngestionService {
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
                             Clock clock, MediaProcessingService mediaProcessing) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock,
+                mediaProcessing, null);
+    }
+
+    /**
+     * Full ingestion configuration. When supplied, {@code manifests} must be the same provider
+     * used by {@link SegmentIngestionService}; source tombstones then retire manifest visibility
+     * after vector and lexical deletion have succeeded.
+     */
+    public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
+                            VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
+                            Clock clock, MediaProcessingService mediaProcessing, SegmentManifestStore manifests) {
         if (providerId == null || providerId.isBlank()) throw new IllegalArgumentException("providerId must not be blank");
         this.providerId = providerId;
         this.collections = Objects.requireNonNull(collections, "collections");
@@ -135,6 +149,7 @@ public final class IngestionService {
         this.vectors = Objects.requireNonNull(vectors, "vectors");
         this.lexicalIndex = lexicalIndex;
         this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
+        this.manifests = manifests;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -327,8 +342,11 @@ public final class IngestionService {
             try {
                 vectors.deleteAsset(collection.id(), assetId);
                 if (lexicalIndex != null) lexicalIndex.deleteAsset(collection.id(), assetId);
-                // Checkpoints are retired only after every index confirmed deletion, so a failure
-                // leaves them in place and the next complete run retries the removal.
+                // Keep the manifest until every index deletion succeeds: it remains the retrieval
+                // visibility guard if either index provider is temporarily unavailable.
+                if (manifests != null) manifests.deleteAsset(collection.id(), assetId);
+                // Checkpoints are retired last. Any earlier failure leaves them available so the
+                // next complete listing retries the idempotent index/manifest cleanup.
                 for (IngestionCheckpoint checkpoint : entry.getValue()) checkpoints.delete(checkpoint);
                 counters.removed++;
             } catch (RuntimeException failure) {

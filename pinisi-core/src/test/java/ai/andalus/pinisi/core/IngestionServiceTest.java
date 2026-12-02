@@ -186,6 +186,36 @@ class IngestionServiceTest {
                 .noneMatch(c -> c.sourceKey().equals("img-3.png")), "its checkpoints are retired");
     }
 
+    @Test void tombstoneReconciliationDeletesManifestOnlyAfterIndexesAndRetriesSafely() throws Exception {
+        seed(2);
+        var manifestStore = new InMemorySegmentManifestStore();
+        var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        var flaky = new FlakyVectorStore(vectors);
+        var configured = new IngestionService("test", catalog, executor, flaky, lexical,
+                checkpointStore, new TickingClock(), MediaProcessingService.defaults(), manifestStore);
+        configured.ingest(COLLECTION, source);
+
+        String assetId = IngestionService.assetId(COLLECTION, "fake", "img-2.png");
+        var manifest = new SegmentManifest(COLLECTION, assetId, "fake", "img-2.png", 0,
+                null, Set.of(), Set.of(), null, Set.of(), Set.of(), Set.of(), Set.of(), Instant.now());
+        assertTrue(manifestStore.create(manifest));
+        source.remove("img-2.png");
+
+        var failed = configured.ingest(COLLECTION, source);
+        assertEquals(1, failed.failed());
+        assertTrue(manifestStore.find(COLLECTION, assetId).isPresent(),
+                "manifest visibility must remain while vector deletion has failed");
+        assertTrue(checkpointStore.listByCollection(COLLECTION).stream()
+                .anyMatch(c -> c.sourceKey().equals("img-2.png")));
+
+        flaky.failDeletes = false;
+        var retried = configured.ingest(COLLECTION, source);
+        assertEquals(1, retried.removed());
+        assertTrue(manifestStore.find(COLLECTION, assetId).isEmpty());
+        assertTrue(checkpointStore.listByCollection(COLLECTION).stream()
+                .noneMatch(c -> c.sourceKey().equals("img-2.png")));
+    }
+
     @Test void anObjectThatReturnsWithTheSameVersionAfterDeletionIsIndexedAgain() throws Exception {
         seed(2);
         service().ingest(COLLECTION, source);
