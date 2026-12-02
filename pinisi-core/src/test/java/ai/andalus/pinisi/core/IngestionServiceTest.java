@@ -91,6 +91,27 @@ class IngestionServiceTest {
         assertEquals(MediaType.IMAGE, record.embedding().modality());
     }
 
+    @Test void injectedMediaProcessorContributesMetadataAndProvenance() throws Exception {
+        seed(1);
+        var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        var processor = new ai.andalus.pinisi.spi.MediaProcessor() {
+            @Override public String id() { return "test-image-normalizer"; }
+            @Override public boolean supports(MediaType type) { return type == MediaType.IMAGE; }
+            @Override public ProcessedMedia process(MediaType type, String contentType, byte[] data) {
+                return new ProcessedMedia(new BinaryContent(type, "image/normalized", new byte[]{7, 8, 9}),
+                        Map.of("image.normalized", "true"));
+            }
+        };
+        var configured = new IngestionService("test", catalog, executor, vectors, lexical,
+                processor, checkpointStore, new TickingClock());
+
+        configured.ingest(COLLECTION, source);
+
+        var record = vectors.search(collection, query(), 10).getFirst().record();
+        assertEquals("true", record.asset().metadata().get("image.normalized"));
+        assertEquals("test-image-normalizer", record.metadata().get("processor"));
+    }
+
     @Test void secondRunOverUnchangedSourceDoesNoWork() throws Exception {
         seed(4);
         service().ingest(COLLECTION, source);
@@ -207,6 +228,53 @@ class IngestionServiceTest {
 
         assertEquals(4, vectors.count(COLLECTION));
         assertEquals(4, checkpointStore.listByCollection(COLLECTION).size());
+    }
+
+    @Test void aRepeatedPaginationCursorFailsClosedAndNeverReconciles() throws Exception {
+        seed(3);
+        service().ingest(COLLECTION, source);
+        source.remove("img-3.png");
+
+        MediaSource looping = new MediaSource() {
+            @Override public String id() { return source.id(); }
+            @Override public SourcePage list(SourcePageRequest request) throws IOException {
+                SourcePage page = source.list(request);
+                return request.cursor() != null ? new SourcePage(page.items(), request.cursor()) : page;
+            }
+            @Override public InputStream open(String sourceKey) throws IOException {
+                return source.open(sourceKey);
+            }
+        };
+
+        assertThrows(IOException.class, () -> service().ingest(COLLECTION, looping,
+                IngestionService.Options.defaults().withPageSize(1)));
+
+        assertEquals(3, vectors.count(COLLECTION), "an incomplete listing must not remove unseen assets");
+        assertEquals(3, checkpointStore.listByCollection(COLLECTION).size());
+    }
+
+    @Test void duplicateSourceKeysAcrossPagesFailClosedAndNeverReconcile() throws Exception {
+        seed(3);
+        service().ingest(COLLECTION, source);
+        source.remove("img-3.png");
+        SourceObject repeated = source.list(SourcePageRequest.first(1)).items().getFirst();
+
+        MediaSource duplicate = new MediaSource() {
+            @Override public String id() { return source.id(); }
+            @Override public SourcePage list(SourcePageRequest request) {
+                return request.cursor() == null
+                        ? new SourcePage(List.of(repeated), "next")
+                        : new SourcePage(List.of(repeated), null);
+            }
+            @Override public InputStream open(String sourceKey) throws IOException {
+                return source.open(sourceKey);
+            }
+        };
+
+        assertThrows(IOException.class, () -> service().ingest(COLLECTION, duplicate));
+
+        assertEquals(3, vectors.count(COLLECTION), "duplicate keys invalidate the listing before reconciliation");
+        assertEquals(3, checkpointStore.listByCollection(COLLECTION).size());
     }
 
     @Test void aFailedDeletionKeepsCheckpointsSoTheNextRunRetries() throws Exception {

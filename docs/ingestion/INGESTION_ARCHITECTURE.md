@@ -19,7 +19,7 @@ A changed source version is distinct ingestion work. The checkpoint identity sho
 ## Source connector contract
 The MediaSource SPI separates object discovery, metadata inspection, and content access:
 
-- `list(SourcePageRequest)` returns a bounded `SourcePage` with an opaque next cursor. Consumers pass the cursor back unchanged.
+- `list(SourcePageRequest)` returns a bounded `SourcePage` with an opaque next cursor. Consumers pass the cursor back unchanged, detect repeated cursors and duplicate source keys, and treat either condition as an incomplete listing.
 - `stat(sourceKey)` inspects one object without opening its content and returns typed metadata, size, modification time, and source version when available.
 - `open(sourceKey)` returns a caller-owned stream. The caller must close it.
 - `openRange(sourceKey, ByteRange)` reads a zero-based byte range with a positive length. Providers should use native range requests or seekable channels rather than downloading the full object.
@@ -48,11 +48,23 @@ When a source object changes, reprocess affected representations and reconcile s
 Jobs need identifiers, states (queued, running, succeeded, partially succeeded, failed, cancelled), progress counters, timestamps, error summaries, cancellation and retry policy. Production runtimes persist job state and checkpoints. A process crash must not silently mark an incomplete job as complete.
 
 ## Media processing
+
+`IngestionService` delegates normalization to `MediaProcessingService`, which selects an optional `MediaProcessor` from the immutable `MediaProcessorRegistry`. The SPI receives the source modality, an untrusted content-type hint, and bounded encoded bytes; it returns `ProcessedMedia` containing normalized `BinaryContent` plus extracted metadata. Processors do not own embedding generation or index writes. When no processor is registered, the service passes the encoded bytes through unchanged. The image processor is an optional provider that can be injected without coupling the core to image-decoding code. The current `MediaProcessor` contract remains the compatibility path for one bounded asset-level representation.
+
+For multi-part media, the separate `SegmentMediaProcessor` SPI receives a caller-owned source stream and emits `ProcessedSegment` values synchronously through `SegmentSink`. `SegmentProcessingService` enforces input-byte, output-count and cancellation limits, validates asset ownership, and closes the source stream. `SegmentIngestionService` consumes each emitted representation immediately, executes embedding, writes a deterministic segment vector ID and optional lexical document ID, then advances the source-version checkpoint using compare-and-set. A failed attempt can replay from the beginning: previously accepted segment writes are overwritten by the same IDs. Text segments are written to the optional lexical index; other modalities remain vector-only unless a modality-specific lexical representation is added.
+
+This bridge deliberately does not buffer all segment payloads or make codecs depend on storage. It also does not yet remove segment IDs that disappear between source versions. Segment IDs should therefore remain stable across retries, and full changed-version replacement requires the forthcoming durable segment-manifest/replacement contract. The current in-memory checkpoint implementation is useful for tests/embedded use but is not crash durable.
+
 - Images: decode safely, normalize according to provider requirements, preserve dimensions/orientation and optional regions.
 - Audio: inspect codec/sample rate/channels/duration; resample/segment only according to provider requirements; preserve source timestamps.
 - Video: inspect container/streams, sample frames by configurable policy (time interval, scene change or adaptive sampling), extract audio independently, preserve timestamp alignment and segment-to-asset links.
 - Documents: extract text/layout/tables/images where supported; preserve page and section coordinates.
 - Text: normalize and segment with source offsets; avoid assuming fixed character chunks fit every language/content type.
+
+
+
+### Segment manifest persistence
+`SegmentManifestStore` is a collection-owned persistence resource and must be included in the collection deletion coordinator's data-store list. It also exposes idempotent asset-scoped deletion so a confirmed source tombstone can remove the manifest for exactly one asset without disturbing neighboring assets or collections. A false result means the manifest was already absent. `FileSegmentManifestStore` is the initial durable local-filesystem implementation, using atomic file replacement and a process-wide file lock for CAS. `InMemorySegmentManifestStore` is test/embedded only. The file provider is suitable for a single node/local disk; multi-node deployments should use a shared transactional database provider. The provider conformance suite lives in `pinisi-testkit`.
 
 ## Resource limits and security
 Set maximum file sizes, durations, dimensions, decompressed sizes, processing time, concurrency and temporary-disk usage. Treat media as untrusted input. Avoid unsafe parser defaults and archive/path traversal. Keep credentials out of logs and metadata. Support cancellation and cleanup of temporary artifacts.

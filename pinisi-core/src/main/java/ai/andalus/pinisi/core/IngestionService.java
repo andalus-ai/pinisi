@@ -88,16 +88,16 @@ public final class IngestionService {
     private final CollectionCatalog collections;
     private final String providerId;
     private final EmbeddingExecutor embeddings;
+    private final MediaProcessingService mediaProcessing;
     private final VectorStore vectors;
     private final LexicalIndex lexicalIndex;
-    private final MediaProcessor processor;
     private final IngestionCheckpointStore checkpoints;
     private final Clock clock;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, IngestionCheckpointStore checkpoints) {
-        this(providerId, collections, embeddings, vectors, null, checkpoints, Clock.systemUTC());
+        this(providerId, collections, embeddings, vectors, null, checkpoints, Clock.systemUTC(), MediaProcessingService.defaults());
     }
 
     /**
@@ -120,13 +120,20 @@ public final class IngestionService {
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, LexicalIndex lexicalIndex, MediaProcessor processor,
                             IngestionCheckpointStore checkpoints, Clock clock) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock,
+                MediaProcessingService.withProcessor(processor));
+    }
+
+    public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
+                            VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
+                            Clock clock, MediaProcessingService mediaProcessing) {
         if (providerId == null || providerId.isBlank()) throw new IllegalArgumentException("providerId must not be blank");
         this.providerId = providerId;
         this.collections = Objects.requireNonNull(collections, "collections");
         this.embeddings = Objects.requireNonNull(embeddings, "embeddings");
+        this.mediaProcessing = Objects.requireNonNull(mediaProcessing, "mediaProcessing");
         this.vectors = Objects.requireNonNull(vectors, "vectors");
         this.lexicalIndex = lexicalIndex;
-        this.processor = processor;
         this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
@@ -170,14 +177,22 @@ public final class IngestionService {
         }
 
         Set<String> seenKeys = new HashSet<>();
+        Set<String> observedCursors = new HashSet<>();
         String cursor = null;
         boolean cancelled = false;
         do {
             if (isCancelled(options)) { cancelled = true; break; }
             SourcePage page = source.list(new SourcePageRequest(cursor, options.pageSize()));
+            if (page.nextCursor() != null && !observedCursors.add(page.nextCursor())) {
+                throw new IOException("MediaSource " + source.id()
+                        + " repeated a pagination cursor; refusing an incomplete listing");
+            }
             for (SourceObject object : page.items()) {
                 if (isCancelled(options)) { cancelled = true; break; }
-                seenKeys.add(object.sourceKey());
+                if (!seenKeys.add(object.sourceKey())) {
+                    throw new IOException("MediaSource " + source.id()
+                            + " returned duplicate source key: " + object.sourceKey());
+                }
                 counters.discovered++;
                 processObject(collection, source, object, existing.getOrDefault(object.sourceKey(), List.of()),
                         options, counters);
@@ -224,18 +239,13 @@ public final class IngestionService {
             }
             if (data == null) data = readBounded(source, object, options.maxObjectBytes());
 
-            String contentType = object.metadata().getOrDefault("contentType", "application/octet-stream");
-            BinaryContent content = new BinaryContent(object.mediaType(), contentType, data);
-            Map<String, String> assetMetadata = object.metadata();
+            ProcessedMedia processed = mediaProcessing.process(object, data);
+            BinaryContent content = processed.content();
+            Map<String, String> assetMetadata = new LinkedHashMap<>(object.metadata());
+            assetMetadata.putAll(processed.metadata());
             Map<String, String> provenance = new LinkedHashMap<>(Map.of("sourceId", source.id(),
                     "sourceKey", object.sourceKey(), "sourceVersion", version.kind() + ":" + version.value()));
-            if (processor != null && processor.supports(object.mediaType())) {
-                ProcessedMedia processed = processor.process(object.mediaType(), contentType, data);
-                content = processed.content();
-                assetMetadata = new LinkedHashMap<>(object.metadata());
-                assetMetadata.putAll(processed.metadata());
-                provenance.put("processor", processor.id());
-            }
+            mediaProcessing.processorId(object.mediaType()).ifPresent(id -> provenance.put("processor", id));
 
             Asset asset = assetFor(collection, source, object, assetMetadata);
             EmbeddingVector vector = embed(collection, content);
