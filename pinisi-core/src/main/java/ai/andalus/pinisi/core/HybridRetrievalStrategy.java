@@ -5,6 +5,7 @@ import ai.andalus.pinisi.api.SearchQuery;
 import ai.andalus.pinisi.api.SearchResult;
 import ai.andalus.pinisi.spi.RetrievalContext;
 import ai.andalus.pinisi.spi.RetrievalStrategy;
+import ai.andalus.pinisi.spi.SegmentManifestStore;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -58,8 +59,10 @@ public final class HybridRetrievalStrategy implements RetrievalStrategy {
         SearchQuery candidateQuery = new SearchQuery(request.collectionId(), request.inputs(),
                 request.targetModalities(), request.metadataFilters(), 0, candidateLimit,
                 request.resultGranularity());
+        SegmentManifestStore manifests = context.segmentManifests() == null ? null
+                : new RetrievalSegmentManifestSnapshot(context.segmentManifests());
         RetrievalContext candidateContext = new RetrievalContext(context.providerId(), context.collection(),
-                candidateQuery, context.embeddings(), context.vectors(), context.lexicalIndex());
+                candidateQuery, context.embeddings(), context.vectors(), context.lexicalIndex(), manifests);
 
         List<SearchResult> denseCandidates = dense.retrieve(candidateContext);
         List<SearchResult> lexicalCandidates = lexical.retrieve(candidateContext);

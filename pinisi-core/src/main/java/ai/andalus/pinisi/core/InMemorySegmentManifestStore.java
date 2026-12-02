@@ -20,6 +20,9 @@ public final class InMemorySegmentManifestStore implements SegmentManifestStore 
                 || next.updatedAt().isBefore(expected.updatedAt())) return false;
         return values.replace(key(expected), expected, next);
     }
+    @Override public boolean deleteAsset(String collectionId, String assetId) {
+        return values.remove(new Key(required(collectionId), required(assetId))) != null;
+    }
     @Override public long deleteCollection(String collectionId) {
         String id = required(collectionId);
         long count = values.keySet().stream().filter(key -> key.collectionId.equals(id)).count();
