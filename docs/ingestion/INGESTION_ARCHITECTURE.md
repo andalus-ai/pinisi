@@ -61,6 +61,11 @@ This bridge deliberately does not buffer all segment payloads or make codecs dep
 - Documents: extract text/layout/tables/images where supported; preserve page and section coordinates.
 - Text: normalize and segment with source offsets; avoid assuming fixed character chunks fit every language/content type.
 
+
+
+### Segment manifest persistence
+`SegmentManifestStore` is a collection-owned persistence resource and must be included in the collection deletion coordinator's data-store list. `FileSegmentManifestStore` is the initial durable local-filesystem implementation, using atomic file replacement and a process-wide file lock for CAS. `InMemorySegmentManifestStore` is test/embedded only. The file provider is suitable for a single node/local disk; multi-node deployments should use a shared transactional database provider. The provider conformance suite lives in `pinisi-testkit`.
+
 ## Resource limits and security
 Set maximum file sizes, durations, dimensions, decompressed sizes, processing time, concurrency and temporary-disk usage. Treat media as untrusted input. Avoid unsafe parser defaults and archive/path traversal. Keep credentials out of logs and metadata. Support cancellation and cleanup of temporary artifacts.
 
