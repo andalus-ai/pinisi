@@ -177,16 +177,16 @@ public final class IngestionService {
         }
 
         Set<String> seenKeys = new HashSet<>();
-        Set<String> requestedCursors = new HashSet<>();
+        Set<String> observedCursors = new HashSet<>();
         String cursor = null;
         boolean cancelled = false;
         do {
             if (isCancelled(options)) { cancelled = true; break; }
-            if (cursor != null && !requestedCursors.add(cursor)) {
+            SourcePage page = source.list(new SourcePageRequest(cursor, options.pageSize()));
+            if (page.nextCursor() != null && !observedCursors.add(page.nextCursor())) {
                 throw new IOException("MediaSource " + source.id()
                         + " repeated a pagination cursor; refusing an incomplete listing");
             }
-            SourcePage page = source.list(new SourcePageRequest(cursor, options.pageSize()));
             for (SourceObject object : page.items()) {
                 if (isCancelled(options)) { cancelled = true; break; }
                 if (!seenKeys.add(object.sourceKey())) {
