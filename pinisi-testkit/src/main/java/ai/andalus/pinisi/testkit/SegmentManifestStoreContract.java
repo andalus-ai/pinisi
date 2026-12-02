@@ -37,6 +37,22 @@ public abstract class SegmentManifestStoreContract {
         assertEquals(replacement, store.find(original.collectionId(), original.assetId()).orElseThrow());
     }
 
+    @Test protected void deletesOneAssetIdempotentlyWithoutAffectingOtherAssetsOrCollections() {
+        var store = createSegmentManifestStore();
+        var removed = manifest("contract-asset-delete", "asset-delete");
+        var sameCollection = manifest("contract-asset-delete", "asset-keep");
+        var otherCollection = manifest("contract-asset-keep", "asset-delete");
+        assertTrue(store.create(removed));
+        assertTrue(store.create(sameCollection));
+        assertTrue(store.create(otherCollection));
+
+        assertTrue(store.deleteAsset(removed.collectionId(), removed.assetId()));
+        assertFalse(store.deleteAsset(removed.collectionId(), removed.assetId()));
+        assertTrue(store.find(removed.collectionId(), removed.assetId()).isEmpty());
+        assertTrue(store.find(sameCollection.collectionId(), sameCollection.assetId()).isPresent());
+        assertTrue(store.find(otherCollection.collectionId(), otherCollection.assetId()).isPresent());
+    }
+
     @Test protected void deletesOnlyTheRequestedCollection() {
         var store = createSegmentManifestStore();
         var removed = manifest("contract-manifest-delete", "asset-delete");

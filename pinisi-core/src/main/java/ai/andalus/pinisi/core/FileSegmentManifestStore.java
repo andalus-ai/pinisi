@@ -60,6 +60,11 @@ public final class FileSegmentManifestStore implements SegmentManifestStore {
         });
     }
 
+    @Override public boolean deleteAsset(String collectionId, String assetId) {
+        require(collectionId, "collectionId"); require(assetId, "assetId");
+        return records.locked(() -> records.delete(records.pathFor(key(collectionId, assetId))));
+    }
+
     @Override public long deleteCollection(String collectionId) {
         require(collectionId, "collectionId");
         return records.locked(() -> {
