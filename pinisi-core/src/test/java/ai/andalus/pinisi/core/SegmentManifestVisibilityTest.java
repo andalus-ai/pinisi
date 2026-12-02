@@ -53,7 +53,7 @@ class SegmentManifestVisibilityTest {
         vectors.upsert(COLLECTION, new VectorRecord("legacy-vector", legacy, segment(legacy, "old-segment", 0),
                 vector(new float[]{1, 0, 0}), Map.of()));
         Asset assetLevel = asset("asset-level", "asset.mp4");
-        vectors.upsert(COLLECTION, new VectorRecord("asset-vector", assetLevel, vector(new float[]{0.9f, 0.1f, 0}), Map.of()));
+        vectors.upsert(COLLECTION, new VectorRecord("asset-vector", assetLevel, new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0.9f, 0.1f, 0}), Map.of()));
         var context = new RetrievalContext("test", COLLECTION, query(ResultGranularity.SEGMENT, 2),
                 executor(), vectors, null, new InMemorySegmentManifestStore());
         var results = new DenseVectorRetrievalStrategy().retrieve(context);
