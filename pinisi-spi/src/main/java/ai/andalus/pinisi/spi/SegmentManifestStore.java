@@ -9,4 +9,7 @@ public interface SegmentManifestStore extends CollectionDataStore {
     boolean create(SegmentManifest manifest);
     /** Replaces exactly the expected manifest and advances revision by one. */
     boolean replace(SegmentManifest expected, SegmentManifest replacement);
+
+    /** Removes one asset's manifest; returns false when it is already absent. */
+    boolean deleteAsset(String collectionId, String assetId);
 }
