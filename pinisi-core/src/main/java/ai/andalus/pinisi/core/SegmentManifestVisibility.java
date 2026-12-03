@@ -6,6 +6,8 @@ import ai.andalus.pinisi.api.VectorRecord;
 import ai.andalus.pinisi.spi.RetrievalContext;
 import ai.andalus.pinisi.spi.SegmentManifestStore;
 import ai.andalus.pinisi.spi.AssetLifecycleStore;
+import ai.andalus.pinisi.api.AssetIngestionLeaseMetadata;
+import ai.andalus.pinisi.spi.AssetIngestionLeaseStore;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -14,24 +16,37 @@ import java.util.Optional;
 final class SegmentManifestVisibility {
     private final SegmentManifestStore manifests;
     private final AssetLifecycleStore lifecycles;
+    private final AssetIngestionLeaseStore leases;
     private final String collectionId;
     private final Map<String, Optional<SegmentManifest>> cache = new HashMap<>();
     private final Map<String, Optional<ai.andalus.pinisi.api.AssetLifecycle>> lifecycleCache = new HashMap<>();
+    private final Map<String, Optional<ai.andalus.pinisi.api.AssetIngestionLease>> leaseCache = new HashMap<>();
     SegmentManifestVisibility(RetrievalContext context) {
         manifests = context.segmentManifests();
         lifecycles = context.assetLifecycles();
+        leases = context.assetIngestionLeases();
         collectionId = context.collection().id();
     }
-    boolean enabled() { return manifests != null || lifecycles != null; }
+    boolean enabled() { return manifests != null || lifecycles != null || leases != null; }
     boolean vectorVisible(VectorRecord record) {
         boolean manifestVisible = manifests == null || record.segment().isEmpty()
                 || manifest(record.asset().id()).map(value -> value.activeVectorIds().contains(record.id())).orElse(true);
-        return manifestVisible && lifecycleVisible(record.asset().id(), record.lifecycleGeneration());
+        return manifestVisible && lifecycleVisible(record.asset().id(), record.lifecycleGeneration())
+                && leaseVisible(record.asset().id(), record.metadata());
     }
     boolean lexicalVisible(LexicalDocument document) {
         boolean manifestVisible = manifests == null || document.segment().isEmpty()
                 || manifest(document.asset().id()).map(value -> value.activeLexicalIds().contains(document.id())).orElse(true);
-        return manifestVisible && lifecycleVisible(document.asset().id(), document.lifecycleGeneration());
+        return manifestVisible && lifecycleVisible(document.asset().id(), document.lifecycleGeneration())
+                && leaseVisible(document.asset().id(), document.metadata());
+    }
+    private boolean leaseVisible(String assetId, Map<String, String> metadata) {
+        if (leases == null) return true;
+        Optional<ai.andalus.pinisi.api.AssetIngestionLease> current = leaseCache.computeIfAbsent(
+                assetId, id -> leases.find(collectionId, id));
+        if (current.isEmpty()) return AssetIngestionLeaseMetadata.fencingToken(metadata).isEmpty();
+        long expected = current.get().fencingToken();
+        return AssetIngestionLeaseMetadata.fencingToken(metadata).orElse(-1L) == expected;
     }
     private boolean lifecycleVisible(String assetId, long generation) {
         if (lifecycles == null) return true;
