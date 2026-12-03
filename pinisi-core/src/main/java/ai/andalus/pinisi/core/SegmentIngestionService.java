@@ -2,6 +2,7 @@ package ai.andalus.pinisi.core;
 
 import ai.andalus.pinisi.api.*;
 import ai.andalus.pinisi.spi.AssetLifecycleStore;
+import ai.andalus.pinisi.spi.AssetIngestionLeaseStore;
 import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.IngestionCheckpointStore;
 import ai.andalus.pinisi.spi.LexicalIndex;
@@ -45,6 +46,7 @@ public final class SegmentIngestionService {
     private final IngestionCheckpointStore checkpoints;
     private final SegmentManifestStore manifests;
     private final AssetLifecycleStore lifecycle;
+    private final AssetIngestionLeaseStore leases;
     private final Clock clock;
 
     /** Compatibility constructor for tests/embedded use; production must inject a durable manifest store. */
@@ -57,12 +59,19 @@ public final class SegmentIngestionService {
     public SegmentIngestionService(String providerId, EmbeddingExecutor embeddings, SegmentProcessingService processing,
             VectorStore vectors, LexicalIndex lexical, IngestionCheckpointStore checkpoints,
             SegmentManifestStore manifests, Clock clock) {
-        this(providerId, embeddings, processing, vectors, lexical, checkpoints, manifests, null, clock);
+        this(providerId, embeddings, processing, vectors, lexical, checkpoints, manifests, null, null, clock);
     }
     /** Full configuration with optional durable asset lifecycle fencing. */
     public SegmentIngestionService(String providerId, EmbeddingExecutor embeddings, SegmentProcessingService processing,
             VectorStore vectors, LexicalIndex lexical, IngestionCheckpointStore checkpoints,
             SegmentManifestStore manifests, AssetLifecycleStore lifecycle, Clock clock) {
+        this(providerId, embeddings, processing, vectors, lexical, checkpoints, manifests, lifecycle, null, clock);
+    }
+
+    /** Full configuration with optional per-asset writer coordination. */
+    public SegmentIngestionService(String providerId, EmbeddingExecutor embeddings, SegmentProcessingService processing,
+            VectorStore vectors, LexicalIndex lexical, IngestionCheckpointStore checkpoints,
+            SegmentManifestStore manifests, AssetLifecycleStore lifecycle, AssetIngestionLeaseStore leases, Clock clock) {
         if (providerId == null || providerId.isBlank()) throw new IllegalArgumentException("providerId must not be blank");
         this.providerId = providerId;
         this.embeddings = Objects.requireNonNull(embeddings, "embeddings");
@@ -72,6 +81,7 @@ public final class SegmentIngestionService {
         this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
         this.manifests = Objects.requireNonNull(manifests, "manifests");
         this.lifecycle = lifecycle;
+        this.leases = leases;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -80,6 +90,17 @@ public final class SegmentIngestionService {
         Objects.requireNonNull(collection); Objects.requireNonNull(source); Objects.requireNonNull(object);
         Objects.requireNonNull(asset); Objects.requireNonNull(version); Objects.requireNonNull(options);
         validateIdentity(collection, source, object, asset, version);
+        try (AssetIngestionLeaseGuard lease = AssetIngestionLeaseGuard.acquire(
+                leases, collection.id(), asset.id(), clock)) {
+            if (lease == null) return new Result(
+                    IngestionService.checkpointId(collection.id(), source.id(), object.sourceKey(), version),
+                    0, false, true);
+            return ingestClaimed(collection, source, object, asset, version, options, lease);
+        }
+    }
+
+    private Result ingestClaimed(CollectionDescriptor collection, MediaSource source, SourceObject object,
+            Asset asset, SourceVersion version, Options options, AssetIngestionLeaseGuard lease) throws IOException {
         String checkpointId = IngestionService.checkpointId(collection.id(), source.id(), object.sourceKey(), version);
         boolean reactivated = lifecycle != null && lifecycle.find(collection.id(), asset.id())
                 .map(state -> state.status() == AssetLifecycleStatus.TOMBSTONED).orElse(false);
@@ -108,7 +129,7 @@ public final class SegmentIngestionService {
                 throw new CancellationException("Segment ingestion was cancelled");
             long emitted = processing.process(source, object, asset, options.maxInputBytes(),
                     options.maxSegments(), options.cancelled(), processed -> {
-                        indexSegment(collection, asset, object, version, lifecycleGeneration, processed);
+                        indexSegment(collection, asset, object, version, lifecycleGeneration, lease, processed);
                         current[0] = advance(current[0], IngestionCheckpointStatus.IN_PROGRESS,
                                 INDEXED, processed.segment().qualifiedId(), null);
                     });
@@ -162,15 +183,17 @@ public final class SegmentIngestionService {
     }
 
     private void indexSegment(CollectionDescriptor collection, Asset asset, SourceObject object,
-                              SourceVersion version, long lifecycleGeneration, ProcessedSegment processed) throws IOException {
+                              SourceVersion version, long lifecycleGeneration, AssetIngestionLeaseGuard lease,
+                              ProcessedSegment processed) throws IOException {
         MediaSegment segment = processed.segment();
         EmbeddingContent content = processed.content();
         if (!embeddings.supportsPair(providerId, content.mediaType(), segment.mediaType()))
             throw new IOException("Embedding provider " + providerId + " does not support "
                     + content.mediaType() + "-to-" + segment.mediaType());
-        String vectorId = vectorId(asset, segment, version, lifecycleGeneration);
+        lease.renew();
+        String vectorId = vectorId(asset, segment, version, lifecycleGeneration, lease.fencingToken());
         String lexicalId = content instanceof TextContent && lexical != null
-                ? lexicalId(asset, segment, version, lifecycleGeneration) : null;
+                ? lexicalId(asset, segment, version, lifecycleGeneration, lease.fencingToken()) : null;
         registerPendingIds(collection.id(), asset.id(), version, vectorId, lexicalId);
         EmbeddingRequest request = new EmbeddingRequest(
                 List.of(new EmbeddingInput("segment", content, segment.metadata())),
@@ -182,10 +205,14 @@ public final class SegmentIngestionService {
         Map<String, String> provenance = provenance(asset, object, version, segment);
         Map<String, String> indexedMetadata = lifecycleGeneration < 0 ? provenance
                 : AssetLifecycleMetadata.withGeneration(provenance, lifecycleGeneration);
+        indexedMetadata = AssetIngestionLeaseMetadata.withFencingToken(indexedMetadata, lease.fencingToken());
+        lease.renew();
         vectors.upsert(collection, new VectorRecord(vectorId, asset, segment, vector, indexedMetadata));
-        if (lexicalId != null)
+        if (lexicalId != null) {
+            lease.renew();
             lexical.upsert(collection, new LexicalDocument(lexicalId, asset, segment,
                     ((TextContent) content).text(), merge(segment.metadata(), indexedMetadata)));
+        }
     }
 
     private void registerPendingIds(String collectionId, String assetId, SourceVersion version,
@@ -306,10 +333,18 @@ public final class SegmentIngestionService {
         return lexicalId(asset, segment, version, -1);
     }
     static String vectorId(Asset asset, MediaSegment segment, SourceVersion version, long generation) {
-        return vectorId(asset, segment) + "#" + versionKey(version) + (generation < 0 ? "" : "#g" + generation);
+        return vectorId(asset, segment, version, generation, -1);
+    }
+    static String vectorId(Asset asset, MediaSegment segment, SourceVersion version, long generation, long fencingToken) {
+        return vectorId(asset, segment) + "#" + versionKey(version) + (generation < 0 ? "" : "#g" + generation)
+                + (fencingToken < 0 ? "" : "#f" + fencingToken);
     }
     static String lexicalId(Asset asset, MediaSegment segment, SourceVersion version, long generation) {
-        return lexicalId(asset, segment) + "#" + versionKey(version) + (generation < 0 ? "" : "#g" + generation);
+        return lexicalId(asset, segment, version, generation, -1);
+    }
+    static String lexicalId(Asset asset, MediaSegment segment, SourceVersion version, long generation, long fencingToken) {
+        return lexicalId(asset, segment) + "#" + versionKey(version) + (generation < 0 ? "" : "#g" + generation)
+                + (fencingToken < 0 ? "" : "#f" + fencingToken);
     }
     private static String versionKey(SourceVersion version) { return digest(version.kind() + ":" + version.value()); }
     private static Map<String, String> provenance(Asset asset, SourceObject object, SourceVersion version, MediaSegment segment) {
