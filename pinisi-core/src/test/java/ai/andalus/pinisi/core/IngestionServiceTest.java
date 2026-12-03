@@ -91,6 +91,28 @@ class IngestionServiceTest {
         assertEquals(MediaType.IMAGE, record.embedding().modality());
     }
 
+    @Test void assetIngestionAndTombstonesShareThePerAssetLease() throws Exception {
+        seed(1);
+        var leases = new InMemoryAssetIngestionLeaseStore();
+        var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        var configured = new IngestionService("test", catalog, executor, vectors, lexical, checkpointStore,
+                new TickingClock(), MediaProcessingService.defaults(), null, null, leases);
+
+        var indexed = configured.ingest(COLLECTION, source);
+        assertEquals(1, indexed.indexed());
+        var record = vectors.search(collection, query(), 10).getFirst().record();
+        assertEquals("1", record.metadata().get(AssetIngestionLeaseMetadata.FENCING_TOKEN));
+        String assetId = record.asset().id();
+        assertEquals(1, leases.find(COLLECTION, assetId).orElseThrow().fencingToken());
+
+        source.remove("img-1.png");
+        var reconciled = configured.ingest(COLLECTION, source);
+        assertEquals(1, reconciled.removed());
+        assertEquals(0, vectors.count(COLLECTION));
+        assertEquals(2, leases.find(COLLECTION, assetId).orElseThrow().fencingToken(),
+                "the tombstone path advances the same asset lease fencing token");
+    }
+
     @Test void injectedMediaProcessorContributesMetadataAndProvenance() throws Exception {
         seed(1);
         var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
