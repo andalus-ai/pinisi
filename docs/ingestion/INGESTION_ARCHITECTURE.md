@@ -38,6 +38,14 @@ Checkpoint only after the corresponding durable writes have completed. A restart
 
 The in-memory provider is process-local and intended for embedded use/tests; it is not durable across restarts. Production deployments must supply a durable checkpoint provider before claiming crash recovery.
 
+## Asset lifecycle fencing
+
+`AssetLifecycleStore` persists the current lifecycle generation for each collection/asset pair. A lifecycle record carries source identity, a monotonically increasing generation and CAS revision, an `ACTIVE` or `TOMBSTONED` state, and its update time. The initial record starts at generation/revision zero; each accepted transition (worker acquisition, confirmed tombstone, or later source reappearance) advances both by exactly one. A worker must retain the generation it acquired and must not assume a stale generation remains authoritative after a newer transition.
+
+The in-memory implementation is process-local. `FileAssetLifecycleStore` provides local durable CAS and is intended for a single node; multi-node deployments need a shared transactional provider. Both implementations share the `AssetLifecycleStoreContract` suite in `pinisi-testkit`.
+
+This is the coordination foundation, not yet an end-to-end conditional-index-write protocol. A lifecycle CAS cannot atomically fence a separate vector or lexical provider. Before claiming full concurrent stale-writer isolation, ingestion must attach the acquired generation to every asset/segment index write, providers or a visibility layer must reject generations older than the current lifecycle record, and retrieval must filter stale generations before pagination. Until that integration exists, deployments must continue to serialize ingestion and tombstone reconciliation for a given asset.
+
 ## Idempotency
 A repeated event or retry for the same source object version must not create duplicate assets, segments or vectors. Use deterministic identity keys or persisted source-version mappings. Writes should be upsert-oriented. Checkpoint only after durable writes have completed.
 

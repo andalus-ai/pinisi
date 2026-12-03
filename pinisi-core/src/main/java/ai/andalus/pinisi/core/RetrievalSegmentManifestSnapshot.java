@@ -37,6 +37,12 @@ final class RetrievalSegmentManifestSnapshot implements SegmentManifestStore {
         return replaced;
     }
 
+    @Override public synchronized boolean deleteAsset(String collectionId, String assetId) {
+        boolean deleted = delegate.deleteAsset(collectionId, assetId);
+        cache.remove(new Key(collectionId, assetId));
+        return deleted;
+    }
+
     @Override public synchronized long deleteCollection(String collectionId) {
         long deleted = delegate.deleteCollection(collectionId);
         cache.keySet().removeIf(key -> key.collectionId.equals(collectionId));
