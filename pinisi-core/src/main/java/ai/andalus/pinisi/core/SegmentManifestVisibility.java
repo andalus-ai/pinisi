@@ -39,7 +39,8 @@ final class SegmentManifestVisibility {
                 assetId, id -> lifecycles.find(collectionId, id));
         if (current.isEmpty()) return generation < 0;
         var state = current.get();
-        return state.isActive() && generation >= 0 && state.generation() == generation;
+        return state.isActive() && (generation == state.generation()
+                || (generation < 0 && state.generation() == 0));
     }
     private Optional<SegmentManifest> manifest(String assetId) {
         return cache.computeIfAbsent(assetId, id -> manifests.find(collectionId, id));

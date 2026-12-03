@@ -26,6 +26,10 @@ class AssetLifecycleGenerationTest {
         assertEquals(0, firstGeneration);
         VectorRecord first = record(asset, firstGeneration);
         assertTrue(visibility(store).vectorVisible(first));
+        VectorRecord legacy = new VectorRecord("legacy", asset,
+                new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0.8f, 0.2f, 0}),
+                Map.of());
+        assertTrue(visibility(store).vectorVisible(legacy), "generation-zero migration must retain legacy records");
 
         AssetLifecycleCoordinator.tombstone(store, asset.collectionId(), asset.id(),
                 asset.sourceId(), asset.sourceKey(), CLOCK);
