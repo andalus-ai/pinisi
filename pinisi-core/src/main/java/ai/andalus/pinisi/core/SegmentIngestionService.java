@@ -81,8 +81,10 @@ public final class SegmentIngestionService {
         Objects.requireNonNull(asset); Objects.requireNonNull(version); Objects.requireNonNull(options);
         validateIdentity(collection, source, object, asset, version);
         String checkpointId = IngestionService.checkpointId(collection.id(), source.id(), object.sourceKey(), version);
+        boolean reactivated = lifecycle != null && lifecycle.find(collection.id(), asset.id())
+                .map(state -> state.status() == AssetLifecycleStatus.TOMBSTONED).orElse(false);
         long lifecycleGeneration = AssetLifecycleCoordinator.activate(lifecycle, asset, clock);
-        ManifestStart start = beginGeneration(collection, asset, version);
+        ManifestStart start = beginGeneration(collection, asset, version, reactivated);
         if (start.contended) return new Result(checkpointId, 0, false, true);
         if (start.alreadyActive) {
             cleanupRetiring(collection.id(), asset.id());
@@ -133,7 +135,8 @@ public final class SegmentIngestionService {
             throw new IllegalArgumentException("Collection does not index asset modality " + asset.mediaType());
     }
 
-    private ManifestStart beginGeneration(CollectionDescriptor collection, Asset asset, SourceVersion version) {
+    private ManifestStart beginGeneration(CollectionDescriptor collection, Asset asset, SourceVersion version,
+                                           boolean reactivated) {
         cleanupRetiring(collection.id(), asset.id());
         for (int attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
             SegmentManifest current = manifests.find(collection.id(), asset.id()).orElse(null);
@@ -149,7 +152,7 @@ public final class SegmentIngestionService {
             if (current.pendingVersion() != null)
                 return current.pendingVersion().equals(version)
                         ? new ManifestStart(false, false) : new ManifestStart(false, true);
-            if (version.equals(current.activeVersion())) return new ManifestStart(true, false);
+            if (!reactivated && version.equals(current.activeVersion())) return new ManifestStart(true, false);
             SegmentManifest next = copy(current, current.revision() + 1, current.activeVersion(),
                     current.activeVectorIds(), current.activeLexicalIds(), version, Set.of(), Set.of(),
                     current.retiringVectorIds(), current.retiringLexicalIds());
