@@ -304,7 +304,7 @@ public final class IngestionService {
                 lease.renew();
                 checkpoint = advance(checkpoint, IngestionCheckpointStatus.COMPLETED, STAGE_INDEXED, null);
                 counters.indexed++;
-                retireSuperseded(previous, checkpoint.id());
+                retireSuperseded(previous, checkpoint.id(), lease);
             }
         } catch (IOException | RuntimeException failure) {
             counters.failed++;
@@ -347,10 +347,11 @@ public final class IngestionService {
     }
 
     /** Best effort: leftovers are harmless because {@link #isMostRecent} never trusts them. */
-    private void retireSuperseded(List<IngestionCheckpoint> previous, String finishedId) {
+    private void retireSuperseded(List<IngestionCheckpoint> previous, String finishedId, AssetIngestionLeaseGuard lease) {
         for (IngestionCheckpoint old : previous) {
             if (old.id().equals(finishedId)) continue;
             try {
+                lease.renew();
                 checkpoints.delete(old);
             } catch (RuntimeException ignored) {
                 // retried implicitly by the next run that reprocesses this key
@@ -386,7 +387,10 @@ public final class IngestionService {
                 if (lexicalIndex != null) { lease.renew(); lexicalIndex.deleteAsset(collection.id(), assetId); }
                 if (manifests != null) { lease.renew(); manifests.deleteAsset(collection.id(), assetId); }
                 lease.renew();
-                for (IngestionCheckpoint checkpoint : entry.getValue()) checkpoints.delete(checkpoint);
+                for (IngestionCheckpoint checkpoint : entry.getValue()) {
+                    lease.renew();
+                    checkpoints.delete(checkpoint);
+                }
                 counters.removed++;
             } catch (RuntimeException failure) {
                 counters.failed++;
