@@ -79,3 +79,8 @@ Set maximum file sizes, durations, dimensions, decompressed sizes, processing ti
 
 ## First vertical slice
 Local filesystem discovery -> image processor -> embedding provider -> vector store + metadata store -> text-to-image query. Keep the pipeline generic enough that audio/video processors can reuse it.
+
+
+## Asset lifecycle generation enforcement
+
+Inject the same durable `AssetLifecycleStore` into asset-level ingestion, segment ingestion, and `VectorSearchService`. Index records carry their generation in reserved `pinisi.lifecycle.generation` metadata and use generation-qualified IDs. A source tombstone advances lifecycle state to `TOMBSTONED` before index cleanup; reappearance advances to a new active generation. Retrieval rejects records from stale generations and tombstoned assets before caller pagination. Legacy records without a generation remain visible only when no lifecycle record exists for the asset. This fences deletion/reappearance races, but does not replace provider-side conditional writes or coordination between concurrent workers in one active generation.

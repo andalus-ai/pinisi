@@ -38,6 +38,8 @@ public record LexicalDocument(String id, Asset asset, Optional<MediaSegment> seg
     }
 
     public String collectionId() { return asset.collectionId(); }
+    /** Generation that produced this document, or -1 for legacy records. */
+    public long lifecycleGeneration() { return AssetLifecycleMetadata.generation(metadata).orElse(-1L); }
 
     /** Modality of the indexed representation, which can differ from the asset modality. */
     public MediaType representationModality() {

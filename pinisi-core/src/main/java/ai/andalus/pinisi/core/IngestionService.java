@@ -18,6 +18,7 @@ import ai.andalus.pinisi.api.SourcePageRequest;
 import ai.andalus.pinisi.api.SourceVersion;
 import ai.andalus.pinisi.api.SourceVersionKind;
 import ai.andalus.pinisi.api.VectorRecord;
+import ai.andalus.pinisi.spi.AssetLifecycleStore;
 import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.IngestionCheckpointStore;
 import ai.andalus.pinisi.spi.LexicalIndex;
@@ -94,6 +95,7 @@ public final class IngestionService {
     private final LexicalIndex lexicalIndex;
     private final IngestionCheckpointStore checkpoints;
     private final SegmentManifestStore manifests;
+    private final AssetLifecycleStore lifecycle;
     private final Clock clock;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
@@ -130,7 +132,7 @@ public final class IngestionService {
                             VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
                             Clock clock, MediaProcessingService mediaProcessing) {
         this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock,
-                mediaProcessing, null);
+                mediaProcessing, null, null);
     }
 
     /**
@@ -141,6 +143,13 @@ public final class IngestionService {
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
                             Clock clock, MediaProcessingService mediaProcessing, SegmentManifestStore manifests) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock, mediaProcessing, manifests, null);
+    }
+    /** Full configuration with optional durable asset lifecycle fencing. */
+    public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
+                            VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
+                            Clock clock, MediaProcessingService mediaProcessing, SegmentManifestStore manifests,
+                            AssetLifecycleStore lifecycle) {
         if (providerId == null || providerId.isBlank()) throw new IllegalArgumentException("providerId must not be blank");
         this.providerId = providerId;
         this.collections = Objects.requireNonNull(collections, "collections");
@@ -150,6 +159,7 @@ public final class IngestionService {
         this.lexicalIndex = lexicalIndex;
         this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
         this.manifests = manifests;
+        this.lifecycle = lifecycle;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -263,8 +273,12 @@ public final class IngestionService {
             mediaProcessing.processorId(object.mediaType()).ifPresent(id -> provenance.put("processor", id));
 
             Asset asset = assetFor(collection, source, object, assetMetadata);
+            long generation = AssetLifecycleCoordinator.activate(lifecycle, asset, clock);
             EmbeddingVector vector = embed(collection, content);
-            vectors.upsert(collection, new VectorRecord(asset.id() + "#asset", asset, vector, provenance));
+            Map<String, String> indexedMetadata = generation < 0 ? provenance
+                    : ai.andalus.pinisi.api.AssetLifecycleMetadata.withGeneration(provenance, generation);
+            String vectorId = asset.id() + "#asset" + (generation < 0 ? "" : "#g" + generation);
+            vectors.upsert(collection, new VectorRecord(vectorId, asset, vector, indexedMetadata));
             checkpoint = advance(checkpoint, IngestionCheckpointStatus.COMPLETED, STAGE_INDEXED, null);
             counters.indexed++;
             retireSuperseded(previous, checkpoint.id()); // swallows its own failures; nothing after COMPLETED can throw
@@ -340,6 +354,7 @@ public final class IngestionService {
             if (seenKeys.contains(entry.getKey())) continue;
             String assetId = assetId(collection.id(), source.id(), entry.getKey());
             try {
+                AssetLifecycleCoordinator.tombstone(lifecycle, collection.id(), assetId, source.id(), entry.getKey(), clock);
                 vectors.deleteAsset(collection.id(), assetId);
                 if (lexicalIndex != null) lexicalIndex.deleteAsset(collection.id(), assetId);
                 // Keep the manifest until every index deletion succeeds: it remains the retrieval

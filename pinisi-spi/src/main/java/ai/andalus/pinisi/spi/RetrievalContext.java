@@ -7,7 +7,7 @@ import java.util.Objects;
 /** Immutable request context and strategy-specific resources. */
 public record RetrievalContext(String providerId, CollectionDescriptor collection, SearchQuery query,
         EmbeddingExecutor embeddings, VectorStore vectors, LexicalIndex lexicalIndex,
-        SegmentManifestStore segmentManifests) {
+        SegmentManifestStore segmentManifests, AssetLifecycleStore assetLifecycles) {
     public RetrievalContext {
         Objects.requireNonNull(collection, "collection");
         Objects.requireNonNull(query, "query");
@@ -19,15 +19,20 @@ public record RetrievalContext(String providerId, CollectionDescriptor collectio
             throw new IllegalArgumentException("at least one retrieval resource must be supplied");
     }
     public RetrievalContext(String providerId, CollectionDescriptor collection, SearchQuery query,
+            EmbeddingExecutor embeddings, VectorStore vectors, LexicalIndex lexicalIndex,
+            SegmentManifestStore segmentManifests) {
+        this(providerId, collection, query, embeddings, vectors, lexicalIndex, segmentManifests, null);
+    }
+    public RetrievalContext(String providerId, CollectionDescriptor collection, SearchQuery query,
             EmbeddingExecutor embeddings, VectorStore vectors, LexicalIndex lexicalIndex) {
-        this(providerId, collection, query, embeddings, vectors, lexicalIndex, null);
+        this(providerId, collection, query, embeddings, vectors, lexicalIndex, null, null);
     }
     public RetrievalContext(String providerId, CollectionDescriptor collection, SearchQuery query,
             EmbeddingExecutor embeddings, VectorStore vectors) {
-        this(providerId, collection, query, embeddings, vectors, null, null);
+        this(providerId, collection, query, embeddings, vectors, null, null, null);
     }
     public RetrievalContext(CollectionDescriptor collection, SearchQuery query, LexicalIndex lexicalIndex) {
-        this(null, collection, query, null, null, Objects.requireNonNull(lexicalIndex, "lexicalIndex"), null);
+        this(null, collection, query, null, null, Objects.requireNonNull(lexicalIndex, "lexicalIndex"), null, null);
     }
     public String requireProviderId() {
         if (providerId == null) throw new IllegalStateException("This retrieval context has no embedding provider");
