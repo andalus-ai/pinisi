@@ -44,7 +44,7 @@ final class SegmentManifestVisibility {
         if (leases == null) return true;
         Optional<ai.andalus.pinisi.api.AssetIngestionLease> current = leaseCache.computeIfAbsent(
                 assetId, id -> leases.find(collectionId, id));
-        if (current.isEmpty()) return AssetIngestionLeaseMetadata.fencingToken(metadata).isEmpty();
+        if (current.isEmpty()) return !metadata.containsKey(AssetIngestionLeaseMetadata.FENCING_TOKEN);
         long expected = current.get().fencingToken();
         return AssetIngestionLeaseMetadata.fencingToken(metadata).orElse(-1L) == expected;
     }
