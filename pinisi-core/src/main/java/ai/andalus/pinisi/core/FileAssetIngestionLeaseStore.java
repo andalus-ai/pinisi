@@ -67,6 +67,32 @@ public final class FileAssetIngestionLeaseStore implements AssetIngestionLeaseSt
         });
     }
 
+    /**
+     * Crash recovery for a single-node deployment: releases every lease that still has an owner, whether or not it has
+     * expired, keeping each fencing token and advancing its revision exactly as a normal {@link #release} would.
+     *
+     * <p>A worker that dies cannot release its lease, and a restarted process has new owner ids, so without this the asset
+     * stays unavailable until the old lease runs out (5 minutes for {@link IngestionService}). <b>Only call it when the caller
+     * knows no other live writer uses this store</b>, for example while holding exclusive ownership of the workspace during
+     * startup. Calling it while another writer is running would revoke that writer's claim and break mutual exclusion.</p>
+     *
+     * @return how many leases were released; calling it again returns 0
+     */
+    public long releaseAllHeld(Instant now) {
+        java.util.Objects.requireNonNull(now, "now");
+        return records.locked(() -> {
+            long released = 0;
+            for (var properties : records.readAll()) {
+                AssetIngestionLease lease = decode(properties);
+                if (lease.ownerId() == null) continue;
+                records.write(records.pathFor(key(lease.collectionId(), lease.assetId())), encode(new AssetIngestionLease(
+                        lease.collectionId(), lease.assetId(), null, lease.fencingToken(), lease.revision() + 1, now)));
+                released++;
+            }
+            return released;
+        });
+    }
+
     @Override public long deleteCollection(String collectionId) {
         require(collectionId);
         return records.locked(() -> {

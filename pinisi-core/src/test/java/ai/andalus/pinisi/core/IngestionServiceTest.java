@@ -404,6 +404,7 @@ class IngestionServiceTest {
         var report = service(racing).ingest(COLLECTION, source);
 
         assertEquals(2, report.contended());
+        assertFalse(report.succeeded(), "objects another worker owned were skipped, so the run did not index everything");
         assertEquals(0, report.indexed());
         assertEquals(0, vectors.count(COLLECTION));
         assertEquals(0, source.totalOpens(), "an object another worker owns is never read");

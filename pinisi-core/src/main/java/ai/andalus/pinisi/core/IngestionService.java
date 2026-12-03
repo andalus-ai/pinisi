@@ -530,7 +530,8 @@ public final class IngestionService {
         public Report {
             failures = List.copyOf(failures);
         }
-        public boolean succeeded() { return complete && failed == 0; }
+        /** True only when the whole source was listed, nothing failed and nothing was skipped because another writer held it. */
+        public boolean succeeded() { return complete && failed == 0 && contended == 0; }
     }
 
     private static final class Counters {

@@ -7,6 +7,7 @@ import ai.andalus.pinisi.api.SearchQuery;
 import ai.andalus.pinisi.api.SearchRequest;
 import ai.andalus.pinisi.api.SearchResult;
 import ai.andalus.pinisi.api.TextContent;
+import ai.andalus.pinisi.spi.AssetIngestionLeaseStore;
 import ai.andalus.pinisi.spi.AssetLifecycleStore;
 import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.LexicalIndex;
@@ -32,6 +33,7 @@ public final class VectorSearchService {
     private final RetrievalStrategy strategy;
     private final SegmentManifestStore segmentManifests;
     private final AssetLifecycleStore assetLifecycles;
+    private final AssetIngestionLeaseStore assetIngestionLeases;
 
     /** Backward-compatible constructor using the built-in dense strategy. */
     public VectorSearchService(String providerId, CollectionCatalog collections,
@@ -85,6 +87,19 @@ public final class VectorSearchService {
                                EmbeddingExecutor embeddings, VectorStore vectors,
                                LexicalIndex lexicalIndex, RetrievalStrategy strategy,
                                SegmentManifestStore segmentManifests, AssetLifecycleStore assetLifecycles) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, strategy, segmentManifests, assetLifecycles, null);
+    }
+
+    /**
+     * Full retrieval configuration. When {@code assetIngestionLeases} is supplied, a record is visible only if its fencing
+     * token equals the asset's latest persisted token (see {@code SegmentManifestVisibility}). It must be the same provider
+     * that the ingestion services write through, otherwise stale writes cannot be recognised.
+     */
+    public VectorSearchService(String providerId, CollectionCatalog collections,
+                               EmbeddingExecutor embeddings, VectorStore vectors,
+                               LexicalIndex lexicalIndex, RetrievalStrategy strategy,
+                               SegmentManifestStore segmentManifests, AssetLifecycleStore assetLifecycles,
+                               AssetIngestionLeaseStore assetIngestionLeases) {
         this.collections = Objects.requireNonNull(collections, "collections");
         if ((embeddings == null) != (vectors == null)) {
             throw new IllegalArgumentException("embeddings and vectors must be supplied together");
@@ -102,6 +117,7 @@ public final class VectorSearchService {
         this.strategy = Objects.requireNonNull(strategy, "strategy");
         this.segmentManifests = segmentManifests;
         this.assetLifecycles = assetLifecycles;
+        this.assetIngestionLeases = assetIngestionLeases;
         if (strategy.id() == null || strategy.id().isBlank()) {
             throw new IllegalArgumentException("strategy id must not be blank");
         }
@@ -121,7 +137,7 @@ public final class VectorSearchService {
         var collection = collections.find(request.collectionId())
                 .orElseThrow(() -> new CollectionNotFoundException(request.collectionId()));
         return strategy.retrieve(new RetrievalContext(providerId, collection, request,
-                embeddings, vectors, lexicalIndex, segmentManifests, assetLifecycles));
+                embeddings, vectors, lexicalIndex, segmentManifests, assetLifecycles, assetIngestionLeases));
     }
 
     /** Exposes the stable identifier of the configured retrieval algorithm. */

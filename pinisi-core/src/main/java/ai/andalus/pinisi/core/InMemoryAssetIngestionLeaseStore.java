@@ -58,6 +58,21 @@ public final class InMemoryAssetIngestionLeaseStore implements AssetIngestionLea
         return released[0];
     }
 
+    /** Releases every lease that still has an owner, keeping fencing tokens. See {@link FileAssetIngestionLeaseStore#releaseAllHeld}. */
+    public long releaseAllHeld(Instant now) {
+        java.util.Objects.requireNonNull(now, "now");
+        final long[] released = {0};
+        for (Key key : leases.keySet()) {
+            leases.computeIfPresent(key, (ignored, current) -> {
+                if (current.ownerId() == null) return current;
+                released[0]++;
+                return new AssetIngestionLease(current.collectionId(), current.assetId(), null,
+                        current.fencingToken(), current.revision() + 1, now);
+            });
+        }
+        return released[0];
+    }
+
     @Override public long deleteCollection(String collectionId) {
         String id = required(collectionId);
         long count = leases.keySet().stream().filter(key -> key.collectionId.equals(id)).count();
