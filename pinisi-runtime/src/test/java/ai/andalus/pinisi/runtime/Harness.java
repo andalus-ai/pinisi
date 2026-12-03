@@ -71,6 +71,14 @@ final class Harness implements AutoCloseable {
     Harness(Path root, UnaryOperator<RuntimeConfig> customize) { this(root, customize, new ControlledProvider()); }
 
     Harness(Path root, UnaryOperator<RuntimeConfig> customize, ControlledProvider provider) {
+        this(root, customize, provider, System::nanoTime);
+    }
+
+    Harness(Path root, UnaryOperator<RuntimeConfig> customize, java.util.function.LongSupplier nanoClock) {
+        this(root, customize, new ControlledProvider(), nanoClock);
+    }
+
+    Harness(Path root, UnaryOperator<RuntimeConfig> customize, ControlledProvider provider, java.util.function.LongSupplier nanoClock) {
         try {
             this.data = root.resolve("data");
             this.images = Files.createDirectories(root.resolve("images")).toRealPath();
@@ -78,7 +86,7 @@ final class Harness implements AutoCloseable {
             RuntimeConfig config = customize.apply(RuntimeConfig.defaults(data).withPort(0).withAllowRoots(List.of(images)));
             this.token = config.apiToken();
             this.workspace = new Workspace(config, List.of(provider));
-            this.server = PinisiServer.start(workspace);
+            this.server = PinisiServer.start(workspace, nanoClock);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -181,12 +189,14 @@ final class Harness implements AutoCloseable {
     }
 
     /** Polls until the job reaches one of the states. */
-    Map<String, Object> awaitJob(String id, Set<String> states) {
+    Map<String, Object> awaitJob(String id, Set<String> states) { return awaitJob(id, states, 20); }
+
+    Map<String, Object> awaitJob(String id, Set<String> states, long pollMillis) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (System.nanoTime() < deadline) {
             Map<String, Object> job = call("GET", "/v1/jobs/" + id, null).json();
             if (states.contains(job.get("state"))) return job;
-            try { Thread.sleep(20); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try { Thread.sleep(pollMillis); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
         throw new AssertionError("job " + id + " did not reach " + states + ": " + call("GET", "/v1/jobs/" + id, null).body());
     }

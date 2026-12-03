@@ -30,8 +30,8 @@ This roadmap describes intended milestones, not implemented features. Release re
 - [x] Add durable checkpoints, retries and cancellation (`FileIngestionCheckpointStore`; cross-process coordination of concurrent writers is still missing: no leases).
 - [x] Add incremental update/delete reconciliation (`IngestionService`; collection deletion also drops checkpoints via `CheckpointCollectionData`).
 - [x] Add REST server and CLI (`pinisi-runtime`, see `docs/api/REST_API.md`: bearer-token auth, loopback by default, allow-listed ingestion roots, cancellable jobs).
-- [ ] Add operational metrics (health check and request/ingestion limits exist; there is no metrics endpoint yet).
-- [ ] Add TLS, per-client quotas and rate limiting to the runtime (today: put a reverse proxy in front).
+- [x] Add operational metrics, health check and limits (`/metrics` in Prometheus format with bounded cardinality; global rate limit and search-concurrency cap; see `docs/api/REST_API.md`).
+- [ ] Add TLS and per-client quotas to the runtime (needs client identity; today: put a reverse proxy or gateway in front).
 
 ## M3 — Audio, video and document retrieval
 - [ ] Add audio processing, segmentation and temporal positions.

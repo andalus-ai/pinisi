@@ -46,6 +46,7 @@ All bodies are JSON. Errors have the shape `{"error":{"code":"...","message":"..
 | Method and path | Purpose |
 | --- | --- |
 | `GET /health` | Liveness. No authentication. |
+| `GET /metrics` | Prometheus text metrics (see below). Authenticated; exempt from the rate limit. |
 | `GET /v1/collections` | List collections. |
 | `POST /v1/collections` | Create (201). Body: `id`, `name`, optional `description`, `embeddingSpace` (`id`, `provider`, `model`, `revision`, `dimensions`, `metric`), `indexedModalities`, optional `metadata`. `embeddingSpace.provider` must be this server's provider. Ids: lowercase letters, digits, `.`, `_`, `-`, at most 63 characters. |
 | `GET /v1/collections/{id}` | Describe, including `vectorCount`. |
@@ -92,9 +93,53 @@ jobs are kept.
 Exit codes: `0` success, `1` error, `2` usage mistake, `3` an ingestion job finished without fully succeeding
 (`ingest --wait`). Progress goes to stderr and results to stdout, so output can be piped; `--json` prints the raw response.
 
+## Operations
+
+### Metrics
+
+`GET /metrics` returns the Prometheus text exposition format (0.0.4). Scrape it with the bearer token
+(`authorization: { credentials: ... }` in a Prometheus scrape config). All names start with `pinisi_`.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `http_requests_total{method,route,status}` | counter | Requests by matched route pattern. |
+| `http_request_duration_seconds{route}` | histogram | Latency by route. |
+| `http_requests_in_flight`, `http_queue_depth` | gauge | Saturation: sustained non-zero queue depth means all worker threads are busy. |
+| `requests_rejected_total{reason}` | counter | `unauthorized`, `rate_limit`, `search_concurrency`, `too_many_jobs`. |
+| `ingestion_jobs_total{state}`, `ingestion_jobs{state}` | counter, gauge | Finished jobs by outcome; jobs currently queued or running. |
+| `ingestion_objects_total{result}` | counter | `indexed`, `unchanged`, `failed`, `removed`, `skipped_unsupported`. |
+| `collections`, `collection_vectors{collection}` | gauge | Collection count; vectors per collection (first 200 by id). |
+| `jvm_memory_used_bytes`, `jvm_memory_max_bytes`, `process_uptime_seconds` | gauge | Process basics. |
+
+**Cardinality is bounded.** Route labels are the fixed patterns the server matched (`/v1/collections/{id}`), never the
+requested path, and everything unrecognised is the single label `unmatched`; unknown HTTP methods collapse to `OTHER`.
+A client cannot grow the metric set by requesting random URLs. The only data-driven label is the collection id on
+`collection_vectors`, capped at 200 series. Counters that can occur exist at zero from startup. Metrics contain no
+tokens, paths or object names.
+
+### Overload protection
+
+Both limits refuse at once with `429` and `Retry-After` instead of queueing, so overload shows up as fast errors
+rather than growing latency.
+
+| Option | Default | Behaviour |
+| --- | --- | --- |
+| `--rate-limit N` | off | Global budget of N authenticated API requests per second (burst of one second's worth). `429 rate_limited`. Requests that fail authentication do not consume it, and `/health` and `/metrics` are exempt so the server stays observable under load. |
+| `--max-concurrent-searches N` | 8 | Searches are full scans. Beyond N at once, new ones get `429 too_many_searches`. The permit is always released, including when the request fails. |
+
+The limit is global, not per client: the API has one shared token and therefore no client identity. If clients must be
+isolated from each other, put a gateway in front.
+
+### Performance note
+
+The JDK HTTP server writes headers and body separately, which with Nagle's algorithm and delayed ACKs puts a ~40 ms
+floor under every request. The runtime enables the documented `sun.net.httpserver.nodelay` switch before creating the
+server; a regression test fails if that stall returns. If you embed `PinisiServer` in a JVM that has already created
+another `HttpServer`, set `-Dsun.net.httpserver.nodelay=true` yourself.
+
 ## Limits worth knowing
 
 - Everything the server serves is bounded by one process and `FileVectorStore` (in-memory index, brute-force search).
-- There are no per-client quotas or rate limits; put a gateway in front if clients are not trusted.
-- No metrics endpoint yet (roadmap M2).
+- There are no per-client quotas: the rate limit is global (see above). Put a gateway in front if clients are not trusted.
+- No TLS: terminate it in a reverse proxy.
 - Only local-directory ingestion is exposed; other sources need their connectors first (roadmap M4).

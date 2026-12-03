@@ -24,10 +24,14 @@ import java.util.Objects;
  * @param allowRoots       directories under which ingestion is permitted; empty disables ingestion
  * @param apiToken         bearer token required on every request except {@code GET /health}; null disables auth
  *                         (loopback only)
+ * @param rateLimitPerSecond  global request budget per second for authenticated API calls (burst = the same number);
+ *                         0 disables it. {@code /health} and {@code /metrics} are exempt so the server stays observable
+ * @param maxConcurrentSearches  searches are brute-force scans; beyond this many at once new ones are refused with 429
+ *                         instead of queueing
  */
 public record RuntimeConfig(Path dataDir, String bindHost, int port, String providerId, List<Path> allowRoots,
                             String apiToken, int maxLongSide, int maxBodyBytes, int ingestionThreads,
-                            int httpThreads, Duration drain) {
+                            int httpThreads, Duration drain, int rateLimitPerSecond, int maxConcurrentSearches) {
     public static final int MIN_TOKEN_LENGTH = 16;
     public static final String TOKEN_ENV = "PINISI_API_TOKEN";
 
@@ -44,6 +48,8 @@ public record RuntimeConfig(Path dataDir, String bindHost, int port, String prov
         if (maxBodyBytes < 1024 || maxBodyBytes > 16 * 1024 * 1024) throw new IllegalArgumentException("maxBodyBytes must be between 1 KiB and 16 MiB");
         if (ingestionThreads < 1 || ingestionThreads > 32) throw new IllegalArgumentException("ingestionThreads must be between 1 and 32");
         if (httpThreads < 1 || httpThreads > 256) throw new IllegalArgumentException("httpThreads must be between 1 and 256");
+        if (rateLimitPerSecond < 0 || rateLimitPerSecond > 1_000_000) throw new IllegalArgumentException("rateLimitPerSecond must be between 0 and 1000000");
+        if (maxConcurrentSearches < 1 || maxConcurrentSearches > 1000) throw new IllegalArgumentException("maxConcurrentSearches must be between 1 and 1000");
         Objects.requireNonNull(drain, "drain");
         if (drain.isNegative()) throw new IllegalArgumentException("drain must not be negative");
         if (apiToken == null && !isLoopback(bindHost)) {
@@ -53,17 +59,19 @@ public record RuntimeConfig(Path dataDir, String bindHost, int port, String prov
     }
 
     public static RuntimeConfig defaults(Path dataDir) {
-        return new RuntimeConfig(dataDir, "127.0.0.1", 8080, null, List.of(), null, 1024, 1024 * 1024, 2, 16, Duration.ofSeconds(30));
+        return new RuntimeConfig(dataDir, "127.0.0.1", 8080, null, List.of(), null, 1024, 1024 * 1024, 2, 16, Duration.ofSeconds(30), 0, 8);
     }
 
-    public RuntimeConfig withBindHost(String value) { return new RuntimeConfig(dataDir, value, port, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain); }
-    public RuntimeConfig withPort(int value) { return new RuntimeConfig(dataDir, bindHost, value, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain); }
-    public RuntimeConfig withProviderId(String value) { return new RuntimeConfig(dataDir, bindHost, port, value, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain); }
-    public RuntimeConfig withAllowRoots(List<Path> value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, value, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain); }
-    public RuntimeConfig withApiToken(String value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, value, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain); }
-    public RuntimeConfig withMaxBodyBytes(int value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, apiToken, maxLongSide, value, ingestionThreads, httpThreads, drain); }
-    public RuntimeConfig withIngestionThreads(int value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, value, httpThreads, drain); }
-    public RuntimeConfig withDrain(Duration value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, value); }
+    public RuntimeConfig withBindHost(String value) { return new RuntimeConfig(dataDir, value, port, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain, rateLimitPerSecond, maxConcurrentSearches); }
+    public RuntimeConfig withPort(int value) { return new RuntimeConfig(dataDir, bindHost, value, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain, rateLimitPerSecond, maxConcurrentSearches); }
+    public RuntimeConfig withProviderId(String value) { return new RuntimeConfig(dataDir, bindHost, port, value, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain, rateLimitPerSecond, maxConcurrentSearches); }
+    public RuntimeConfig withAllowRoots(List<Path> value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, value, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain, rateLimitPerSecond, maxConcurrentSearches); }
+    public RuntimeConfig withApiToken(String value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, value, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain, rateLimitPerSecond, maxConcurrentSearches); }
+    public RuntimeConfig withMaxBodyBytes(int value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, apiToken, maxLongSide, value, ingestionThreads, httpThreads, drain, rateLimitPerSecond, maxConcurrentSearches); }
+    public RuntimeConfig withIngestionThreads(int value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, value, httpThreads, drain, rateLimitPerSecond, maxConcurrentSearches); }
+    public RuntimeConfig withRateLimitPerSecond(int value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain, value, maxConcurrentSearches); }
+    public RuntimeConfig withMaxConcurrentSearches(int value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, drain, rateLimitPerSecond, value); }
+    public RuntimeConfig withDrain(Duration value) { return new RuntimeConfig(dataDir, bindHost, port, providerId, allowRoots, apiToken, maxLongSide, maxBodyBytes, ingestionThreads, httpThreads, value, rateLimitPerSecond, maxConcurrentSearches); }
 
     static boolean isLoopback(String host) {
         try {
@@ -84,13 +92,15 @@ public record RuntimeConfig(Path dataDir, String bindHost, int port, String prov
               --max-body-bytes N      largest accepted request body (default 1048576)
               --ingestion-threads N   concurrent ingestion jobs (default 2)
               --drain-seconds N       how long shutdown waits for running jobs (default 30)
+              --rate-limit N          global API requests per second, 0 = unlimited (default 0; /health and /metrics exempt)
+              --max-concurrent-searches N  searches allowed at once before new ones get 429 (default 8)
             The API token is read from the %s environment variable, never from the command line.""".formatted(TOKEN_ENV, TOKEN_ENV);
 
     /** Parses command-line flags; the token comes from {@code env}. Throws IllegalArgumentException with usage on mistakes. */
     public static RuntimeConfig fromArgs(String[] args, Map<String, String> env) {
         Path data = null;
         String bind = "127.0.0.1", provider = null;
-        int port = 8080, maxLongSide = 1024, maxBody = 1024 * 1024, ingestion = 2, drain = 30;
+        int port = 8080, maxLongSide = 1024, maxBody = 1024 * 1024, ingestion = 2, drain = 30, rateLimit = 0, maxSearches = 8;
         List<Path> roots = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             String flag = args[i];
@@ -108,6 +118,8 @@ public record RuntimeConfig(Path dataDir, String bindHost, int port, String prov
                     case "--max-body-bytes" -> maxBody = Integer.parseInt(value);
                     case "--ingestion-threads" -> ingestion = Integer.parseInt(value);
                     case "--drain-seconds" -> drain = Integer.parseInt(value);
+                    case "--rate-limit" -> rateLimit = Integer.parseInt(value);
+                    case "--max-concurrent-searches" -> maxSearches = Integer.parseInt(value);
                     default -> throw new IllegalArgumentException("Unknown option " + flag + "\n" + USAGE);
                 }
             } catch (NumberFormatException e) {
@@ -117,6 +129,6 @@ public record RuntimeConfig(Path dataDir, String bindHost, int port, String prov
         if (data == null) throw new IllegalArgumentException("--data is required\n" + USAGE);
         String token = env.get(TOKEN_ENV);
         return new RuntimeConfig(data, bind, port, provider, roots, token == null || token.isEmpty() ? null : token,
-                maxLongSide, maxBody, ingestion, 16, Duration.ofSeconds(drain));
+                maxLongSide, maxBody, ingestion, 16, Duration.ofSeconds(drain), rateLimit, maxSearches);
     }
 }

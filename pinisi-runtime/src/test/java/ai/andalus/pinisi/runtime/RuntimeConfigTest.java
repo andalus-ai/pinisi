@@ -61,6 +61,25 @@ class RuntimeConfigTest {
         assertEquals(5, c.drain().toSeconds());
     }
 
+    @Test void loadLimitsHaveSafeDefaultsAndAreParsedAndRangeChecked() {
+        var defaults = RuntimeConfig.defaults(DATA);
+        assertEquals(0, defaults.rateLimitPerSecond(), "no rate limit unless asked for");
+        assertEquals(8, defaults.maxConcurrentSearches(), "searches are bounded out of the box");
+
+        var parsed = RuntimeConfig.fromArgs(new String[]{"--data", "d", "--rate-limit", "50", "--max-concurrent-searches", "3"}, Map.of());
+        assertEquals(50, parsed.rateLimitPerSecond());
+        assertEquals(3, parsed.maxConcurrentSearches());
+        assertEquals(8, RuntimeConfig.fromArgs(new String[]{"--data", "d"}, Map.of()).maxConcurrentSearches());
+
+        assertThrows(IllegalArgumentException.class, () -> defaults.withRateLimitPerSecond(-1));
+        assertThrows(IllegalArgumentException.class, () -> defaults.withRateLimitPerSecond(2_000_000));
+        assertDoesNotThrow(() -> defaults.withRateLimitPerSecond(0));
+        assertThrows(IllegalArgumentException.class, () -> defaults.withMaxConcurrentSearches(0));
+        assertThrows(IllegalArgumentException.class, () -> defaults.withMaxConcurrentSearches(5000));
+        assertThrows(IllegalArgumentException.class, () -> RuntimeConfig.fromArgs(new String[]{"--data", "d", "--rate-limit", "fast"}, Map.of()));
+        assertTrue(RuntimeConfig.USAGE.contains("--rate-limit") && RuntimeConfig.USAGE.contains("--max-concurrent-searches"));
+    }
+
     @Test void theTokenComesFromTheEnvironmentNeverFromTheCommandLine() {
         assertEquals(TOKEN, RuntimeConfig.fromArgs(new String[]{"--data", "d"}, Map.of(RuntimeConfig.TOKEN_ENV, TOKEN)).apiToken());
         assertNull(RuntimeConfig.fromArgs(new String[]{"--data", "d"}, Map.of(RuntimeConfig.TOKEN_ENV, "")).apiToken(), "an empty variable means no token");

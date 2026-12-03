@@ -30,6 +30,23 @@ class PinisiServerTest {
         return Json.write(m);
     }
 
+    // ---- performance floor ---------------------------------------------------------------------
+
+    @Test void simpleRequestsAreNotStalledByNagleAndDelayedAcknowledgements() {
+        open();
+        for (int warmUp = 0; warmUp < 20; warmUp++) h.call("GET", "/v1/collections", null);
+        long[] micros = new long[40];
+        for (int i = 0; i < micros.length; i++) {
+            long start = System.nanoTime();
+            assertEquals(200, h.call("GET", "/v1/collections", null).status());
+            micros[i] = (System.nanoTime() - start) / 1000;
+        }
+        java.util.Arrays.sort(micros);
+        long median = micros[micros.length / 2];
+        // Without TCP_NODELAY every response waits ~40 ms for a delayed ACK. A healthy loopback request takes 1-3 ms.
+        assertTrue(median < 25_000, "median request latency was " + median / 1000.0 + " ms: the ~40 ms delayed-ACK stall is back");
+    }
+
     // ---- authentication ------------------------------------------------------------------------
 
     @Test void healthIsOpenAndRevealsNothing() {

@@ -36,8 +36,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -45,6 +48,7 @@ import java.util.regex.Pattern;
  *
  * <pre>
  * GET    /health                              liveness, unauthenticated, reveals nothing
+ * GET    /metrics                             Prometheus text metrics (authenticated, exempt from the rate limit)
  * GET    /v1/collections                      list
  * POST   /v1/collections                      create
  * GET    /v1/collections/{id}                 describe (with vector count)
@@ -67,9 +71,19 @@ public final class PinisiServer implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger("pinisi.runtime.http");
     private static final Pattern COLLECTION_ID = Pattern.compile("[a-z0-9][a-z0-9._-]{0,62}");
 
+    static {
+        // The JDK server writes response headers and body as two separate writes. Without TCP_NODELAY the second write waits
+        // for the client's delayed ACK, which put a ~40 ms floor under EVERY request (even /health). This is a documented
+        // switch of com.sun.net.httpserver, read when the first server is created, so it must be set before that happens.
+        if (System.getProperty("sun.net.httpserver.nodelay") == null) System.setProperty("sun.net.httpserver.nodelay", "true");
+    }
+
     private final Workspace workspace;
     private final HttpServer http;
-    private final ExecutorService executor;
+    private final ThreadPoolExecutor executor;
+    private final Metrics metrics;
+    private final RateLimiter limiter;
+    private final Semaphore searchPermits;
     private final byte[] tokenDigest;
     private final int maxBodyBytes;
     private final int drainSeconds;
@@ -90,22 +104,34 @@ public final class PinisiServer implements AutoCloseable {
 
     private record Response(int status, Object body) { }
 
+    /** A non-JSON body, used by {@code /metrics}. */
+    private record Text(String contentType, String text) { }
+
     public static PinisiServer start(Workspace workspace) throws IOException {
-        return new PinisiServer(workspace);
+        return new PinisiServer(workspace, System::nanoTime);
     }
 
-    private PinisiServer(Workspace workspace) throws IOException {
+    /** For tests: an injectable clock makes rate limiting deterministic. */
+    static PinisiServer start(Workspace workspace, LongSupplier nanoClock) throws IOException {
+        return new PinisiServer(workspace, nanoClock);
+    }
+
+    private PinisiServer(Workspace workspace, LongSupplier nanoClock) throws IOException {
         this.workspace = workspace;
+        this.metrics = workspace.metrics();
         RuntimeConfig config = workspace.config();
+        this.limiter = config.rateLimitPerSecond() > 0 ? new RateLimiter(config.rateLimitPerSecond(), nanoClock) : null;
+        this.searchPermits = new Semaphore(config.maxConcurrentSearches());
         this.maxBodyBytes = config.maxBodyBytes();
         this.drainSeconds = (int) Math.min(Integer.MAX_VALUE, config.drain().toSeconds());
         this.tokenDigest = config.apiToken() == null ? null : sha256(config.apiToken());
         this.http = HttpServer.create(new InetSocketAddress(config.bindHost(), config.port()), 0);
-        this.executor = Executors.newFixedThreadPool(config.httpThreads(), runnable -> {
-            Thread thread = new Thread(runnable, "pinisi-http");
-            thread.setDaemon(true);
-            return thread;
-        });
+        this.executor = new ThreadPoolExecutor(config.httpThreads(), config.httpThreads(), 0, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), runnable -> {
+                    Thread thread = new Thread(runnable, "pinisi-http");
+                    thread.setDaemon(true);
+                    return thread;
+                });
         http.setExecutor(executor);
         http.createContext("/", this::handle);
         http.start();
@@ -122,11 +148,16 @@ public final class PinisiServer implements AutoCloseable {
     // ---- request pipeline ----------------------------------------------------------------------
 
     private void handle(HttpExchange exchange) throws IOException {
+        long started = System.nanoTime();
+        metrics.requestStarted();
         try {
             Response response = route(exchange);
             send(exchange, response.status, response.body, Map.of());
         } catch (ApiException e) {
-            if (e.status == 401) LOG.log(System.Logger.Level.WARNING, "Rejected unauthenticated request: " + exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath());
+            if (e.status == 401) {
+                metrics.rejected("unauthorized");
+                LOG.log(System.Logger.Level.WARNING, "Rejected unauthenticated request: " + exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath());
+            }
             send(exchange, e.status, error(e.code, e.getMessage()), e.headers);
         } catch (Json.JsonException e) {
             send(exchange, 400, error("invalid_json", e.getMessage()), Map.of());
@@ -145,6 +176,7 @@ public final class PinisiServer implements AutoCloseable {
         } catch (IngestionJobs.ConflictException | Workspace.IngestionRunningException e) {
             send(exchange, 409, error(e instanceof Workspace.IngestionRunningException ? "ingestion_running" : "ingestion_in_progress", e.getMessage()), Map.of());
         } catch (IngestionJobs.BusyException e) {
+            metrics.rejected("too_many_jobs");
             send(exchange, 429, error("too_many_jobs", e.getMessage()), Map.of("Retry-After", "5"));
         } catch (CollectionCleanupException e) {
             LOG.log(System.Logger.Level.ERROR, "Collection cleanup incomplete", e);
@@ -158,6 +190,10 @@ public final class PinisiServer implements AutoCloseable {
             LOG.log(System.Logger.Level.ERROR, "Internal error, reference " + reference, unexpected);
             send(exchange, 500, error("internal_error", "Internal error (reference " + reference + ")"), Map.of());
         } finally {
+            Object route = exchange.getAttribute("route");
+            Object status = exchange.getAttribute("status");
+            metrics.requestFinished(exchange.getRequestMethod(), route == null ? Metrics.UNMATCHED : (String) route,
+                    status == null ? 500 : (Integer) status, System.nanoTime() - started);
             exchange.close();
         }
     }
@@ -165,12 +201,24 @@ public final class PinisiServer implements AutoCloseable {
     private Response route(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         String[] parts = segments(exchange.getRequestURI().getRawPath());
+        exchange.setAttribute("route", routeLabel(parts));
 
         if (parts.length == 1 && parts[0].equals("health")) {
             requireMethod(method, "GET");
             return new Response(200, Map.of("status", "ok"));
         }
         authenticate(exchange);
+
+        if (parts.length == 1 && parts[0].equals("metrics")) {
+            // Exempt from the rate limit so the server stays observable while it is being protected.
+            requireMethod(method, "GET");
+            return new Response(200, new Text("text/plain; version=0.0.4; charset=utf-8", metrics.render(workspace.gauges(executor.getQueue().size()))));
+        }
+        if (limiter != null && !limiter.tryAcquire()) {
+            metrics.rejected("rate_limit");
+            throw new ApiException(429, "rate_limited", "The request rate limit was exceeded; slow down",
+                    Map.of("Retry-After", Long.toString(limiter.retryAfterSeconds())));
+        }
 
         if (parts.length >= 2 && parts[0].equals("v1")) {
             switch (parts[1]) {
@@ -219,7 +267,16 @@ public final class PinisiServer implements AutoCloseable {
         }
         if (parts.length == 4 && parts[3].equals("search")) {
             requireMethod(method, "POST");
-            return new Response(200, search(id, readJson(exchange)));
+            // Searches are full scans: past the limit refuse at once instead of queueing behind them.
+            if (!searchPermits.tryAcquire()) {
+                metrics.rejected("search_concurrency");
+                throw new ApiException(429, "too_many_searches", "Too many searches are running; retry shortly", Map.of("Retry-After", "1"));
+            }
+            try {
+                return new Response(200, search(id, readJson(exchange)));
+            } finally {
+                searchPermits.release();
+            }
         }
         throw new ApiException(404, "not_found", "No such resource");
     }
@@ -402,9 +459,10 @@ public final class PinisiServer implements AutoCloseable {
     }
 
     private void send(HttpExchange exchange, int status, Object body, Map<String, String> extraHeaders) throws IOException {
-        byte[] bytes = Json.write(body).getBytes(StandardCharsets.UTF_8);
+        exchange.setAttribute("status", status);
+        byte[] bytes = (body instanceof Text text ? text.text() : Json.write(body)).getBytes(StandardCharsets.UTF_8);
         var headers = exchange.getResponseHeaders();
-        headers.set("Content-Type", "application/json; charset=utf-8");
+        headers.set("Content-Type", body instanceof Text text ? text.contentType() : "application/json; charset=utf-8");
         headers.set("Cache-Control", "no-store");
         headers.set("X-Content-Type-Options", "nosniff");
         extraHeaders.forEach(headers::set);
@@ -431,6 +489,26 @@ public final class PinisiServer implements AutoCloseable {
             }
         }
         return decoded;
+    }
+
+    /** The matched route pattern, from a closed set, so metric labels can never be inflated by request paths. */
+    private static String routeLabel(String[] parts) {
+        if (parts.length == 1) {
+            return switch (parts[0]) { case "health" -> "/health"; case "metrics" -> "/metrics"; default -> Metrics.UNMATCHED; };
+        }
+        if (parts.length >= 2 && parts[0].equals("v1")) {
+            if (parts[1].equals("collections")) {
+                return switch (parts.length) {
+                    case 2 -> "/v1/collections";
+                    case 3 -> "/v1/collections/{id}";
+                    case 4 -> parts[3].equals("ingestions") ? "/v1/collections/{id}/ingestions"
+                            : parts[3].equals("search") ? "/v1/collections/{id}/search" : Metrics.UNMATCHED;
+                    default -> Metrics.UNMATCHED;
+                };
+            }
+            if (parts[1].equals("jobs")) return parts.length == 2 ? "/v1/jobs" : parts.length == 3 ? "/v1/jobs/{id}" : Metrics.UNMATCHED;
+        }
+        return Metrics.UNMATCHED;
     }
 
     private static String collectionId(String id) {
