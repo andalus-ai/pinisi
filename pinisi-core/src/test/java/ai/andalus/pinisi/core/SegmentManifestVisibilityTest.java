@@ -76,7 +76,7 @@ class SegmentManifestVisibilityTest {
         vectors.upsert(COLLECTION, new VectorRecord("current", asset,
                 new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0.9f, 0.1f, 0}),
                 Map.of(AssetIngestionLeaseMetadata.FENCING_TOKEN, Long.toString(acquired.fencingToken()))));
-        var context = new RetrievalContext("test", COLLECTION, query(ResultGranularity.ASSET),
+        var context = new RetrievalContext("test", COLLECTION, query(ResultGranularity.ASSET, 10),
                 executor(), vectors, null, null, null, leases);
         var results = new DenseVectorRetrievalStrategy().retrieve(context);
         assertEquals(1, results.size());

@@ -386,8 +386,12 @@ public final class IngestionService {
                 vectors.deleteAsset(collection.id(), assetId);
                 if (lexicalIndex != null) { lease.renew(); lexicalIndex.deleteAsset(collection.id(), assetId); }
                 if (manifests != null) { lease.renew(); manifests.deleteAsset(collection.id(), assetId); }
+                List<IngestionCheckpoint> currentCheckpoints = checkpoints.listByCollection(collection.id()).stream()
+                        .filter(checkpoint -> checkpoint.sourceId().equals(source.id())
+                                && checkpoint.sourceKey().equals(entry.getKey()))
+                        .toList();
                 lease.renew();
-                for (IngestionCheckpoint checkpoint : entry.getValue()) {
+                for (IngestionCheckpoint checkpoint : currentCheckpoints) {
                     lease.renew();
                     checkpoints.delete(checkpoint);
                 }
