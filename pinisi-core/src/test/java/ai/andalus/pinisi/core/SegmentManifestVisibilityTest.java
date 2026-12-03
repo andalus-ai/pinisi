@@ -61,6 +61,28 @@ class SegmentManifestVisibilityTest {
                 results.stream().map(r -> r.asset().id()).collect(java.util.stream.Collectors.toSet()));
     }
 
+    @Test void leaseFenceHidesLegacyAndStaleAssetRecordsAfterFirstClaim() {
+        var vectors = new InMemoryVectorStore();
+        var leases = new InMemoryAssetIngestionLeaseStore();
+        Asset asset = asset("lease-asset", "leased.mp4");
+        var acquired = leases.acquire(COLLECTION.id(), asset.id(), "worker-1",
+                Instant.parse("2026-01-01T00:00:00Z"), java.time.Duration.ofMinutes(1)).orElseThrow();
+        leases.release(acquired, Instant.parse("2026-01-01T00:00:01Z"));
+        vectors.upsert(COLLECTION, new VectorRecord("legacy", asset,
+                new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{1, 0, 0}), Map.of()));
+        vectors.upsert(COLLECTION, new VectorRecord("stale", asset,
+                new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0.99f, 0.01f, 0}),
+                Map.of(AssetIngestionLeaseMetadata.FENCING_TOKEN, Long.toString(acquired.fencingToken() - 1))));
+        vectors.upsert(COLLECTION, new VectorRecord("current", asset,
+                new EmbeddingVector(SPACE, MediaType.VIDEO, new float[]{0.9f, 0.1f, 0}),
+                Map.of(AssetIngestionLeaseMetadata.FENCING_TOKEN, Long.toString(acquired.fencingToken()))));
+        var context = new RetrievalContext("test", COLLECTION, query(ResultGranularity.ASSET),
+                executor(), vectors, null, null, null, leases);
+        var results = new DenseVectorRetrievalStrategy().retrieve(context);
+        assertEquals(1, results.size());
+        assertEquals("current", results.getFirst().id());
+    }
+
     private static SearchQuery query(ResultGranularity granularity) { return query(granularity, 1); }
     private static SearchQuery query(ResultGranularity granularity, int limit) {
         return new SearchQuery("videos", List.of(new EmbeddingInput("q", new TextContent("red fox"))),
