@@ -1,6 +1,7 @@
 package ai.andalus.pinisi.core;
 
 import ai.andalus.pinisi.api.Asset;
+import ai.andalus.pinisi.api.AssetIngestionLeaseMetadata;
 import ai.andalus.pinisi.api.BinaryContent;
 import ai.andalus.pinisi.api.CollectionCatalog;
 import ai.andalus.pinisi.api.CollectionDescriptor;
@@ -19,6 +20,7 @@ import ai.andalus.pinisi.api.SourceVersion;
 import ai.andalus.pinisi.api.SourceVersionKind;
 import ai.andalus.pinisi.api.VectorRecord;
 import ai.andalus.pinisi.spi.AssetLifecycleStore;
+import ai.andalus.pinisi.spi.AssetIngestionLeaseStore;
 import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.IngestionCheckpointStore;
 import ai.andalus.pinisi.spi.LexicalIndex;
@@ -96,6 +98,7 @@ public final class IngestionService {
     private final IngestionCheckpointStore checkpoints;
     private final SegmentManifestStore manifests;
     private final AssetLifecycleStore lifecycle;
+    private final AssetIngestionLeaseStore leases;
     private final Clock clock;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
@@ -150,6 +153,15 @@ public final class IngestionService {
                             VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
                             Clock clock, MediaProcessingService mediaProcessing, SegmentManifestStore manifests,
                             AssetLifecycleStore lifecycle) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock,
+                mediaProcessing, manifests, lifecycle, null);
+    }
+
+    /** Full configuration with per-asset writer coordination. */
+    public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
+                            VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
+                            Clock clock, MediaProcessingService mediaProcessing, SegmentManifestStore manifests,
+                            AssetLifecycleStore lifecycle, AssetIngestionLeaseStore leases) {
         if (providerId == null || providerId.isBlank()) throw new IllegalArgumentException("providerId must not be blank");
         this.providerId = providerId;
         this.collections = Objects.requireNonNull(collections, "collections");
@@ -160,6 +172,7 @@ public final class IngestionService {
         this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
         this.manifests = manifests;
         this.lifecycle = lifecycle;
+        this.leases = leases;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -257,31 +270,42 @@ public final class IngestionService {
                 counters.unchanged++;
                 return;
             }
-            checkpoint = acquire(collection, source, object, version, known);
-            if (checkpoint == null) {
+            String assetId = assetId(collection.id(), source.id(), object.sourceKey());
+            AssetIngestionLeaseGuard lease = AssetIngestionLeaseGuard.acquire(leases, collection.id(), assetId, clock);
+            if (lease == null) {
                 counters.contended++;
                 return;
             }
-            if (data == null) data = readBounded(source, object, options.maxObjectBytes());
-
-            ProcessedMedia processed = mediaProcessing.process(object, data);
-            BinaryContent content = processed.content();
-            Map<String, String> assetMetadata = new LinkedHashMap<>(object.metadata());
-            assetMetadata.putAll(processed.metadata());
-            Map<String, String> provenance = new LinkedHashMap<>(Map.of("sourceId", source.id(),
-                    "sourceKey", object.sourceKey(), "sourceVersion", version.kind() + ":" + version.value()));
-            mediaProcessing.processorId(object.mediaType()).ifPresent(id -> provenance.put("processor", id));
-
-            Asset asset = assetFor(collection, source, object, assetMetadata);
-            long generation = AssetLifecycleCoordinator.activate(lifecycle, asset, clock);
-            EmbeddingVector vector = embed(collection, content);
-            Map<String, String> indexedMetadata = generation < 0 ? provenance
-                    : ai.andalus.pinisi.api.AssetLifecycleMetadata.withGeneration(provenance, generation);
-            String vectorId = asset.id() + "#asset" + (generation < 0 ? "" : "#g" + generation);
-            vectors.upsert(collection, new VectorRecord(vectorId, asset, vector, indexedMetadata));
-            checkpoint = advance(checkpoint, IngestionCheckpointStatus.COMPLETED, STAGE_INDEXED, null);
-            counters.indexed++;
-            retireSuperseded(previous, checkpoint.id()); // swallows its own failures; nothing after COMPLETED can throw
+            try (lease) {
+                checkpoint = acquire(collection, source, object, version, known);
+                if (checkpoint == null) {
+                    counters.contended++;
+                    return;
+                }
+                if (data == null) data = readBounded(source, object, options.maxObjectBytes());
+                ProcessedMedia processed = mediaProcessing.process(object, data);
+                BinaryContent content = processed.content();
+                Map<String, String> assetMetadata = new LinkedHashMap<>(object.metadata());
+                assetMetadata.putAll(processed.metadata());
+                Map<String, String> provenance = new LinkedHashMap<>(Map.of("sourceId", source.id(),
+                        "sourceKey", object.sourceKey(), "sourceVersion", version.kind() + ":" + version.value()));
+                mediaProcessing.processorId(object.mediaType()).ifPresent(id -> provenance.put("processor", id));
+                Asset asset = assetFor(collection, source, object, assetMetadata);
+                lease.renew();
+                long generation = AssetLifecycleCoordinator.activate(lifecycle, asset, clock);
+                EmbeddingVector vector = embed(collection, content);
+                Map<String, String> indexedMetadata = generation < 0 ? provenance
+                        : ai.andalus.pinisi.api.AssetLifecycleMetadata.withGeneration(provenance, generation);
+                indexedMetadata = AssetIngestionLeaseMetadata.withFencingToken(indexedMetadata, lease.fencingToken());
+                String vectorId = asset.id() + "#asset" + (generation < 0 ? "" : "#g" + generation)
+                        + (lease.fencingToken() < 0 ? "" : "#f" + lease.fencingToken());
+                lease.renew();
+                vectors.upsert(collection, new VectorRecord(vectorId, asset, vector, indexedMetadata));
+                lease.renew();
+                checkpoint = advance(checkpoint, IngestionCheckpointStatus.COMPLETED, STAGE_INDEXED, null);
+                counters.indexed++;
+                retireSuperseded(previous, checkpoint.id(), lease);
+            }
         } catch (IOException | RuntimeException failure) {
             counters.failed++;
             counters.recordFailure(object.sourceKey(), failure);
@@ -294,7 +318,6 @@ public final class IngestionService {
             }
         }
     }
-
     /** Creates or takes over the checkpoint for this version; null means another worker won the race. */
     private IngestionCheckpoint acquire(CollectionDescriptor collection, MediaSource source, SourceObject object,
                                         SourceVersion version, IngestionCheckpoint known) {
@@ -324,10 +347,11 @@ public final class IngestionService {
     }
 
     /** Best effort: leftovers are harmless because {@link #isMostRecent} never trusts them. */
-    private void retireSuperseded(List<IngestionCheckpoint> previous, String finishedId) {
+    private void retireSuperseded(List<IngestionCheckpoint> previous, String finishedId, AssetIngestionLeaseGuard lease) {
         for (IngestionCheckpoint old : previous) {
             if (old.id().equals(finishedId)) continue;
             try {
+                lease.renew();
                 checkpoints.delete(old);
             } catch (RuntimeException ignored) {
                 // retried implicitly by the next run that reprocesses this key
@@ -353,16 +377,24 @@ public final class IngestionService {
         for (Map.Entry<String, List<IngestionCheckpoint>> entry : existing.entrySet()) {
             if (seenKeys.contains(entry.getKey())) continue;
             String assetId = assetId(collection.id(), source.id(), entry.getKey());
-            try {
+            AssetIngestionLeaseGuard lease = AssetIngestionLeaseGuard.acquire(leases, collection.id(), assetId, clock);
+            if (lease == null) { counters.contended++; continue; }
+            try (lease) {
+                lease.renew();
                 AssetLifecycleCoordinator.tombstone(lifecycle, collection.id(), assetId, source.id(), entry.getKey(), clock);
+                lease.renew();
                 vectors.deleteAsset(collection.id(), assetId);
-                if (lexicalIndex != null) lexicalIndex.deleteAsset(collection.id(), assetId);
-                // Keep the manifest until every index deletion succeeds: it remains the retrieval
-                // visibility guard if either index provider is temporarily unavailable.
-                if (manifests != null) manifests.deleteAsset(collection.id(), assetId);
-                // Checkpoints are retired last. Any earlier failure leaves them available so the
-                // next complete listing retries the idempotent index/manifest cleanup.
-                for (IngestionCheckpoint checkpoint : entry.getValue()) checkpoints.delete(checkpoint);
+                if (lexicalIndex != null) { lease.renew(); lexicalIndex.deleteAsset(collection.id(), assetId); }
+                if (manifests != null) { lease.renew(); manifests.deleteAsset(collection.id(), assetId); }
+                List<IngestionCheckpoint> currentCheckpoints = checkpoints.listByCollection(collection.id()).stream()
+                        .filter(checkpoint -> checkpoint.sourceId().equals(source.id())
+                                && checkpoint.sourceKey().equals(entry.getKey()))
+                        .toList();
+                lease.renew();
+                for (IngestionCheckpoint checkpoint : currentCheckpoints) {
+                    lease.renew();
+                    checkpoints.delete(checkpoint);
+                }
                 counters.removed++;
             } catch (RuntimeException failure) {
                 counters.failed++;
@@ -370,7 +402,6 @@ public final class IngestionService {
             }
         }
     }
-
     private EmbeddingVector embed(CollectionDescriptor collection, BinaryContent content) {
         EmbeddingRequest request = new EmbeddingRequest(List.of(new EmbeddingInput("object", content)),
                 collection.definition().embeddingSpace().id(), Map.of());
