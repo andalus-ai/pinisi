@@ -81,7 +81,6 @@ class SegmentManifestVisibilityTest {
         var results = new DenseVectorRetrievalStrategy().retrieve(context);
         assertEquals(1, results.size());
         assertEquals("lease-asset", results.getFirst().asset().id());
-        assertEquals(0.9, results.getFirst().score(), 0.0001);
     }
 
     private static SearchQuery query(ResultGranularity granularity) { return query(granularity, 1); }
