@@ -38,11 +38,19 @@ Checkpoint only after the corresponding durable writes have completed. A restart
 
 The in-memory provider is process-local and intended for embedded use/tests; it is not durable across restarts. Production deployments must supply a durable checkpoint provider before claiming crash recovery.
 
+## Asset lifecycle fencing
+
+`AssetLifecycleStore` persists the current lifecycle generation for each collection/asset pair. A lifecycle record carries source identity, a monotonically increasing generation and CAS revision, an `ACTIVE` or `TOMBSTONED` state, and its update time. The initial record starts at generation/revision zero; each accepted transition (worker acquisition, confirmed tombstone, or later source reappearance) advances both by exactly one. A worker must retain the generation it acquired and must not assume a stale generation remains authoritative after a newer transition.
+
+The in-memory implementation is process-local. `FileAssetLifecycleStore` provides local durable CAS and is intended for a single node; multi-node deployments need a shared transactional provider. Both implementations share the `AssetLifecycleStoreContract` suite in `pinisi-testkit`.
+
+This is the coordination foundation, not yet an end-to-end conditional-index-write protocol. A lifecycle CAS cannot atomically fence a separate vector or lexical provider. Before claiming full concurrent stale-writer isolation, ingestion must attach the acquired generation to every asset/segment index write, providers or a visibility layer must reject generations older than the current lifecycle record, and retrieval must filter stale generations before pagination. Until that integration exists, deployments must continue to serialize ingestion and tombstone reconciliation for a given asset.
+
 ## Idempotency
 A repeated event or retry for the same source object version must not create duplicate assets, segments or vectors. Use deterministic identity keys or persisted source-version mappings. Writes should be upsert-oriented. Checkpoint only after durable writes have completed.
 
 ## Updates and deletion
-When a source object changes, reprocess affected representations and reconcile stale segments/embeddings. When a source object is deleted, propagate tombstones to every index and the segment manifest. Reconciliation order is vector records, optional lexical records, manifest visibility, then checkpoints; checkpoints are retired last. If any earlier step fails, retain the checkpoint and retry the idempotent cleanup on the next complete listing. Keep the manifest until both indexes confirm deletion so lexical/vector retrieval cannot expose a partially deleted asset. Inject the same durable `SegmentManifestStore` into `SegmentIngestionService` and `IngestionService`; without it, asset/index cleanup remains available but manifest cleanup is intentionally not configured. Define behavior for temporarily unavailable sources separately from confirmed deletion. A stale worker for an older source version must not make that version visible again after a newer version or deletion has been committed.
+When a source object changes, reprocess affected representations and reconcile stale segments/embeddings. When a source object is deleted, propagate tombstones to all indexes. Define behavior for temporarily unavailable sources separately from confirmed deletion. A stale worker for an older source version must not make that version visible again after a newer version or deletion has been committed.
 
 ## Job lifecycle
 Jobs need identifiers, states (queued, running, succeeded, partially succeeded, failed, cancelled), progress counters, timestamps, error summaries, cancellation and retry policy. Production runtimes persist job state and checkpoints. A process crash must not silently mark an incomplete job as complete.
