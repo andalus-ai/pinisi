@@ -1,0 +1,138 @@
+package ai.andalus.pinisi.core;
+
+import ai.andalus.pinisi.api.*;
+import ai.andalus.pinisi.spi.EmbeddingExecutor;
+import ai.andalus.pinisi.spi.MediaSource;
+import ai.andalus.pinisi.spi.SegmentMediaProcessor;
+import org.junit.jupiter.api.Test;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.net.URI;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import static org.junit.jupiter.api.Assertions.*;
+
+class SegmentIngestionServiceTest {
+    private static final EmbeddingSpace SPACE = new EmbeddingSpace("space", "test", "model", "1", 3, "cosine");
+    private static final CollectionDescriptor COLLECTION = new CollectionDescriptor(
+            new CollectionDefinition("videos", "Videos", "", SPACE, Set.of(MediaType.VIDEO), Map.of()),
+            Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-01T00:00:00Z"));
+    private static final SourceObject OBJECT = new SourceObject("movie.mp4", URI.create("file:///movie.mp4"),
+            MediaType.VIDEO, 4L, null, new SourceVersion(SourceVersionKind.PROVIDER_VERSION, "v1"), Map.of());
+    private static final Asset ASSET = new Asset("asset-1", "videos", "source-1", "movie.mp4",
+            MediaType.VIDEO, OBJECT.uri(), Map.of());
+
+    @Test void indexesSegmentsAndPersistsActiveManifest() throws Exception {
+        var vectors = new InMemoryVectorStore(); var checkpoints = new InMemoryIngestionCheckpointStore();
+        var manifests = new InMemorySegmentManifestStore(); var calls = new AtomicInteger();
+        var service = service(vectors, checkpoints, manifests, calls, processor(false));
+        var result = service.ingest(COLLECTION, source(), OBJECT, ASSET, OBJECT.version(),
+                SegmentIngestionService.Options.defaults());
+        assertEquals(2, result.indexedSegments());
+        assertEquals(2, vectors.count("videos"));
+        assertEquals(IngestionCheckpointStatus.COMPLETED, checkpoints.find(result.checkpointId()).orElseThrow().status());
+        var manifest = manifests.find("videos", "asset-1").orElseThrow();
+        assertEquals(OBJECT.version(), manifest.activeVersion());
+        assertEquals(2, manifest.activeVectorIds().size());
+        assertFalse(manifest.hasPendingGeneration());
+        assertTrue(service.ingest(COLLECTION, source(), OBJECT, ASSET, OBJECT.version(),
+                SegmentIngestionService.Options.defaults()).unchanged());
+        assertEquals(2, calls.get());
+    }
+
+    @Test void retryReplaysPendingGenerationWithoutDuplicateRecords() throws Exception {
+        var vectors = new InMemoryVectorStore(); var checkpoints = new InMemoryIngestionCheckpointStore();
+        var manifests = new InMemorySegmentManifestStore(); var calls = new AtomicInteger();
+        var first = service(vectors, checkpoints, manifests, calls, processor(true));
+        assertThrows(IOException.class, () -> first.ingest(COLLECTION, source(), OBJECT, ASSET,
+                OBJECT.version(), SegmentIngestionService.Options.defaults()));
+        assertEquals(1, vectors.count("videos"));
+        assertTrue(manifests.find("videos", "asset-1").orElseThrow().hasPendingGeneration());
+        var retry = service(vectors, checkpoints, manifests, calls, processor(false));
+        retry.ingest(COLLECTION, source(), OBJECT, ASSET, OBJECT.version(), SegmentIngestionService.Options.defaults());
+        assertEquals(2, vectors.count("videos"));
+        assertEquals(2, manifests.find("videos", "asset-1").orElseThrow().activeVectorIds().size());
+    }
+
+    @Test void changedVersionRetainsLastGoodGenerationUntilReplacementCompletes() throws Exception {
+        var vectors = new InMemoryVectorStore(); var checkpoints = new InMemoryIngestionCheckpointStore();
+        var manifests = new InMemorySegmentManifestStore(); var calls = new AtomicInteger();
+        service(vectors, checkpoints, manifests, calls, processor(false)).ingest(COLLECTION, source(), OBJECT,
+                ASSET, OBJECT.version(), SegmentIngestionService.Options.defaults());
+        SourceVersion v2 = new SourceVersion(SourceVersionKind.PROVIDER_VERSION, "v2");
+        SourceObject changed = new SourceObject("movie.mp4", OBJECT.uri(), MediaType.VIDEO, 4L, null, v2, Map.of());
+        var interrupted = service(vectors, checkpoints, manifests, calls, oneSegment(true));
+        assertThrows(IOException.class, () -> interrupted.ingest(COLLECTION, source(), changed, ASSET, v2,
+                SegmentIngestionService.Options.defaults()));
+        var pending = manifests.find("videos", "asset-1").orElseThrow();
+        assertEquals(OBJECT.version(), pending.activeVersion());
+        assertEquals(v2, pending.pendingVersion());
+        assertEquals(2, pending.activeVectorIds().size());
+        assertEquals(1, pending.pendingVectorIds().size());
+        assertEquals(3, vectors.count("videos"));
+        service(vectors, checkpoints, manifests, calls, oneSegment(false)).ingest(COLLECTION, source(), changed,
+                ASSET, v2, SegmentIngestionService.Options.defaults());
+        var committed = manifests.find("videos", "asset-1").orElseThrow();
+        assertEquals(v2, committed.activeVersion());
+        assertEquals(1, committed.activeVectorIds().size());
+        assertFalse(committed.hasPendingGeneration());
+        assertFalse(committed.hasRetiringRecords());
+        assertEquals(1, vectors.count("videos"));
+    }
+
+    private static SegmentIngestionService service(InMemoryVectorStore vectors,
+            InMemoryIngestionCheckpointStore checkpoints, InMemorySegmentManifestStore manifests,
+            AtomicInteger calls, SegmentMediaProcessor processor) {
+        EmbeddingExecutor executor = new EmbeddingExecutor() {
+            @Override public boolean supportsPair(String provider, MediaType query, MediaType document) {
+                return "test".equals(provider) && query == MediaType.TEXT && document == MediaType.TEXT;
+            }
+            @Override public EmbeddingResponse embed(String provider, EmbeddingRequest request) {
+                calls.incrementAndGet();
+                return new EmbeddingResponse(List.of(new EmbeddingResult("segment",
+                        new EmbeddingVector(SPACE, request.inputs().getFirst().content().mediaType(), new float[]{1, 2, 3}))));
+            }
+        };
+        var processing = new SegmentProcessingService(new SegmentMediaProcessorRegistry(List.of(processor)));
+        return new SegmentIngestionService("test", executor, processing, vectors, null, checkpoints, manifests,
+                Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+    }
+    private static SegmentMediaProcessor processor(boolean fail) {
+        return new SegmentMediaProcessor() {
+            @Override public String id() { return "test-video"; }
+            @Override public boolean supports(MediaType type) { return type == MediaType.VIDEO; }
+            @Override public void process(Asset asset, java.io.InputStream input, ai.andalus.pinisi.spi.SegmentSink sink)
+                    throws IOException {
+                sink.accept(segment(asset, "part-1", 0, "first"));
+                if (fail) throw new IOException("decoder interrupted");
+                sink.accept(segment(asset, "part-2", 1_000, "second"));
+            }
+        };
+    }
+    private static SegmentMediaProcessor oneSegment(boolean fail) {
+        return new SegmentMediaProcessor() {
+            @Override public String id() { return "test-video-one"; }
+            @Override public boolean supports(MediaType type) { return type == MediaType.VIDEO; }
+            @Override public void process(Asset asset, java.io.InputStream input, ai.andalus.pinisi.spi.SegmentSink sink)
+                    throws IOException {
+                sink.accept(segment(asset, "part-1", 0, "updated"));
+                if (fail) throw new IOException("decoder interrupted");
+            }
+        };
+    }
+    private static ProcessedSegment segment(Asset asset, String id, long start, String text) {
+        return new ProcessedSegment(new MediaSegment(id, asset.id(), MediaType.TEXT,
+                new TimeRangePosition(start, start + 1_000), Map.of()), new TextContent(text));
+    }
+    private static MediaSource source() {
+        return new MediaSource() {
+            @Override public String id() { return "source-1"; }
+            @Override public java.io.InputStream open(String key) { return new ByteArrayInputStream(new byte[]{1, 2, 3, 4}); }
+        };
+    }
+}

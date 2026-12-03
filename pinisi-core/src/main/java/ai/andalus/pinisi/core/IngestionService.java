@@ -18,11 +18,13 @@ import ai.andalus.pinisi.api.SourcePageRequest;
 import ai.andalus.pinisi.api.SourceVersion;
 import ai.andalus.pinisi.api.SourceVersionKind;
 import ai.andalus.pinisi.api.VectorRecord;
+import ai.andalus.pinisi.spi.AssetLifecycleStore;
 import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.IngestionCheckpointStore;
 import ai.andalus.pinisi.spi.LexicalIndex;
 import ai.andalus.pinisi.spi.MediaProcessor;
 import ai.andalus.pinisi.spi.MediaSource;
+import ai.andalus.pinisi.spi.SegmentManifestStore;
 import ai.andalus.pinisi.spi.VectorStore;
 
 import java.io.IOException;
@@ -88,16 +90,18 @@ public final class IngestionService {
     private final CollectionCatalog collections;
     private final String providerId;
     private final EmbeddingExecutor embeddings;
+    private final MediaProcessingService mediaProcessing;
     private final VectorStore vectors;
     private final LexicalIndex lexicalIndex;
-    private final MediaProcessor processor;
     private final IngestionCheckpointStore checkpoints;
+    private final SegmentManifestStore manifests;
+    private final AssetLifecycleStore lifecycle;
     private final Clock clock;
     private final Set<String> running = ConcurrentHashMap.newKeySet();
 
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, IngestionCheckpointStore checkpoints) {
-        this(providerId, collections, embeddings, vectors, null, checkpoints, Clock.systemUTC());
+        this(providerId, collections, embeddings, vectors, null, checkpoints, Clock.systemUTC(), MediaProcessingService.defaults());
     }
 
     /**
@@ -120,14 +124,42 @@ public final class IngestionService {
     public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
                             VectorStore vectors, LexicalIndex lexicalIndex, MediaProcessor processor,
                             IngestionCheckpointStore checkpoints, Clock clock) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock,
+                MediaProcessingService.withProcessor(processor));
+    }
+
+    public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
+                            VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
+                            Clock clock, MediaProcessingService mediaProcessing) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock,
+                mediaProcessing, null, null);
+    }
+
+    /**
+     * Full ingestion configuration. When supplied, {@code manifests} must be the same provider
+     * used by {@link SegmentIngestionService}; source tombstones then retire manifest visibility
+     * after vector and lexical deletion have succeeded.
+     */
+    public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
+                            VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
+                            Clock clock, MediaProcessingService mediaProcessing, SegmentManifestStore manifests) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, checkpoints, clock, mediaProcessing, manifests, null);
+    }
+    /** Full configuration with optional durable asset lifecycle fencing. */
+    public IngestionService(String providerId, CollectionCatalog collections, EmbeddingExecutor embeddings,
+                            VectorStore vectors, LexicalIndex lexicalIndex, IngestionCheckpointStore checkpoints,
+                            Clock clock, MediaProcessingService mediaProcessing, SegmentManifestStore manifests,
+                            AssetLifecycleStore lifecycle) {
         if (providerId == null || providerId.isBlank()) throw new IllegalArgumentException("providerId must not be blank");
         this.providerId = providerId;
         this.collections = Objects.requireNonNull(collections, "collections");
         this.embeddings = Objects.requireNonNull(embeddings, "embeddings");
+        this.mediaProcessing = Objects.requireNonNull(mediaProcessing, "mediaProcessing");
         this.vectors = Objects.requireNonNull(vectors, "vectors");
         this.lexicalIndex = lexicalIndex;
-        this.processor = processor;
         this.checkpoints = Objects.requireNonNull(checkpoints, "checkpoints");
+        this.manifests = manifests;
+        this.lifecycle = lifecycle;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -170,14 +202,22 @@ public final class IngestionService {
         }
 
         Set<String> seenKeys = new HashSet<>();
+        Set<String> observedCursors = new HashSet<>();
         String cursor = null;
         boolean cancelled = false;
         do {
             if (isCancelled(options)) { cancelled = true; break; }
             SourcePage page = source.list(new SourcePageRequest(cursor, options.pageSize()));
+            if (page.nextCursor() != null && !observedCursors.add(page.nextCursor())) {
+                throw new IOException("MediaSource " + source.id()
+                        + " repeated a pagination cursor; refusing an incomplete listing");
+            }
             for (SourceObject object : page.items()) {
                 if (isCancelled(options)) { cancelled = true; break; }
-                seenKeys.add(object.sourceKey());
+                if (!seenKeys.add(object.sourceKey())) {
+                    throw new IOException("MediaSource " + source.id()
+                            + " returned duplicate source key: " + object.sourceKey());
+                }
                 counters.discovered++;
                 processObject(collection, source, object, existing.getOrDefault(object.sourceKey(), List.of()),
                         options, counters);
@@ -224,22 +264,21 @@ public final class IngestionService {
             }
             if (data == null) data = readBounded(source, object, options.maxObjectBytes());
 
-            String contentType = object.metadata().getOrDefault("contentType", "application/octet-stream");
-            BinaryContent content = new BinaryContent(object.mediaType(), contentType, data);
-            Map<String, String> assetMetadata = object.metadata();
+            ProcessedMedia processed = mediaProcessing.process(object, data);
+            BinaryContent content = processed.content();
+            Map<String, String> assetMetadata = new LinkedHashMap<>(object.metadata());
+            assetMetadata.putAll(processed.metadata());
             Map<String, String> provenance = new LinkedHashMap<>(Map.of("sourceId", source.id(),
                     "sourceKey", object.sourceKey(), "sourceVersion", version.kind() + ":" + version.value()));
-            if (processor != null && processor.supports(object.mediaType())) {
-                ProcessedMedia processed = processor.process(object.mediaType(), contentType, data);
-                content = processed.content();
-                assetMetadata = new LinkedHashMap<>(object.metadata());
-                assetMetadata.putAll(processed.metadata());
-                provenance.put("processor", processor.id());
-            }
+            mediaProcessing.processorId(object.mediaType()).ifPresent(id -> provenance.put("processor", id));
 
             Asset asset = assetFor(collection, source, object, assetMetadata);
+            long generation = AssetLifecycleCoordinator.activate(lifecycle, asset, clock);
             EmbeddingVector vector = embed(collection, content);
-            vectors.upsert(collection, new VectorRecord(asset.id() + "#asset", asset, vector, provenance));
+            Map<String, String> indexedMetadata = generation < 0 ? provenance
+                    : ai.andalus.pinisi.api.AssetLifecycleMetadata.withGeneration(provenance, generation);
+            String vectorId = asset.id() + "#asset" + (generation < 0 ? "" : "#g" + generation);
+            vectors.upsert(collection, new VectorRecord(vectorId, asset, vector, indexedMetadata));
             checkpoint = advance(checkpoint, IngestionCheckpointStatus.COMPLETED, STAGE_INDEXED, null);
             counters.indexed++;
             retireSuperseded(previous, checkpoint.id()); // swallows its own failures; nothing after COMPLETED can throw
@@ -315,10 +354,14 @@ public final class IngestionService {
             if (seenKeys.contains(entry.getKey())) continue;
             String assetId = assetId(collection.id(), source.id(), entry.getKey());
             try {
+                AssetLifecycleCoordinator.tombstone(lifecycle, collection.id(), assetId, source.id(), entry.getKey(), clock);
                 vectors.deleteAsset(collection.id(), assetId);
                 if (lexicalIndex != null) lexicalIndex.deleteAsset(collection.id(), assetId);
-                // Checkpoints are retired only after every index confirmed deletion, so a failure
-                // leaves them in place and the next complete run retries the removal.
+                // Keep the manifest until every index deletion succeeds: it remains the retrieval
+                // visibility guard if either index provider is temporarily unavailable.
+                if (manifests != null) manifests.deleteAsset(collection.id(), assetId);
+                // Checkpoints are retired last. Any earlier failure leaves them available so the
+                // next complete listing retries the idempotent index/manifest cleanup.
                 for (IngestionCheckpoint checkpoint : entry.getValue()) checkpoints.delete(checkpoint);
                 counters.removed++;
             } catch (RuntimeException failure) {

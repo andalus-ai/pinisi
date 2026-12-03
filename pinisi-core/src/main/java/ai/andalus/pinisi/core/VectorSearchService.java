@@ -7,10 +7,12 @@ import ai.andalus.pinisi.api.SearchQuery;
 import ai.andalus.pinisi.api.SearchRequest;
 import ai.andalus.pinisi.api.SearchResult;
 import ai.andalus.pinisi.api.TextContent;
+import ai.andalus.pinisi.spi.AssetLifecycleStore;
 import ai.andalus.pinisi.spi.EmbeddingExecutor;
 import ai.andalus.pinisi.spi.LexicalIndex;
 import ai.andalus.pinisi.spi.RetrievalContext;
 import ai.andalus.pinisi.spi.RetrievalStrategy;
+import ai.andalus.pinisi.spi.SegmentManifestStore;
 import ai.andalus.pinisi.spi.VectorStore;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +30,8 @@ public final class VectorSearchService {
     private final VectorStore vectors;
     private final LexicalIndex lexicalIndex;
     private final RetrievalStrategy strategy;
+    private final SegmentManifestStore segmentManifests;
+    private final AssetLifecycleStore assetLifecycles;
 
     /** Backward-compatible constructor using the built-in dense strategy. */
     public VectorSearchService(String providerId, CollectionCatalog collections,
@@ -35,23 +39,52 @@ public final class VectorSearchService {
         this(providerId, collections, embeddings, vectors, null, new DenseVectorRetrievalStrategy());
     }
 
+    /** Dense search with active segment-generation visibility enabled. */
+    public VectorSearchService(String providerId, CollectionCatalog collections,
+                               MultimodalEmbeddingService embeddings, VectorStore vectors,
+                               SegmentManifestStore segmentManifests) {
+        this(providerId, collections, embeddings, vectors, null, new DenseVectorRetrievalStrategy(), segmentManifests);
+    }
+
     /** Backward-compatible constructor for explicitly selected dense strategies. */
     public VectorSearchService(String providerId, CollectionCatalog collections,
                                EmbeddingExecutor embeddings, VectorStore vectors,
                                RetrievalStrategy strategy) {
-        this(providerId, collections, embeddings, vectors, null, strategy);
+        this(providerId, collections, embeddings, vectors, null, strategy, null);
     }
 
     /** Constructor for a lexical-only deployment; no embedding provider is required. */
     public VectorSearchService(CollectionCatalog collections, LexicalIndex lexicalIndex,
                                RetrievalStrategy strategy) {
-        this(null, collections, null, null, lexicalIndex, strategy);
+        this(null, collections, null, null, lexicalIndex, strategy, null);
+    }
+
+    /** Lexical-only search with active segment-generation visibility enabled. */
+    public VectorSearchService(CollectionCatalog collections, LexicalIndex lexicalIndex,
+                               RetrievalStrategy strategy, SegmentManifestStore segmentManifests) {
+        this(null, collections, null, null, lexicalIndex, strategy, segmentManifests);
     }
 
     /** Constructor for dense, lexical, or hybrid strategies with their required resources. */
     public VectorSearchService(String providerId, CollectionCatalog collections,
                                EmbeddingExecutor embeddings, VectorStore vectors,
                                LexicalIndex lexicalIndex, RetrievalStrategy strategy) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, strategy, null, null);
+    }
+
+    /** Constructor that enforces active segment-generation visibility during retrieval. */
+    public VectorSearchService(String providerId, CollectionCatalog collections,
+                               EmbeddingExecutor embeddings, VectorStore vectors,
+                               LexicalIndex lexicalIndex, RetrievalStrategy strategy,
+                               SegmentManifestStore segmentManifests) {
+        this(providerId, collections, embeddings, vectors, lexicalIndex, strategy, segmentManifests, null);
+    }
+
+    /** Enforces both active segment manifests and asset lifecycle generations. */
+    public VectorSearchService(String providerId, CollectionCatalog collections,
+                               EmbeddingExecutor embeddings, VectorStore vectors,
+                               LexicalIndex lexicalIndex, RetrievalStrategy strategy,
+                               SegmentManifestStore segmentManifests, AssetLifecycleStore assetLifecycles) {
         this.collections = Objects.requireNonNull(collections, "collections");
         if ((embeddings == null) != (vectors == null)) {
             throw new IllegalArgumentException("embeddings and vectors must be supplied together");
@@ -67,6 +100,8 @@ public final class VectorSearchService {
         this.vectors = vectors;
         this.lexicalIndex = lexicalIndex;
         this.strategy = Objects.requireNonNull(strategy, "strategy");
+        this.segmentManifests = segmentManifests;
+        this.assetLifecycles = assetLifecycles;
         if (strategy.id() == null || strategy.id().isBlank()) {
             throw new IllegalArgumentException("strategy id must not be blank");
         }
@@ -86,7 +121,7 @@ public final class VectorSearchService {
         var collection = collections.find(request.collectionId())
                 .orElseThrow(() -> new CollectionNotFoundException(request.collectionId()));
         return strategy.retrieve(new RetrievalContext(providerId, collection, request,
-                embeddings, vectors, lexicalIndex));
+                embeddings, vectors, lexicalIndex, segmentManifests, assetLifecycles));
     }
 
     /** Exposes the stable identifier of the configured retrieval algorithm. */

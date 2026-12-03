@@ -12,6 +12,7 @@ Pinisi is provider-neutral. Implementations plug into stable contracts rather th
 - `LexicalIndex`: index and query extracted text when enabled.
 - `ResultRanker`: rank/fuse candidates without owning source access.
 - `JobStateStore`: persist job state and checkpoints for restartable runtimes.
+- `SegmentManifestStore`: persist active/pending/retiring segment generations per asset; providers support idempotent asset-scoped deletion as well as collection cleanup.
 
 ## Multimodal embedding request contract
 
