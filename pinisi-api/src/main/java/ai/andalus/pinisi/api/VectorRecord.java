@@ -36,6 +36,8 @@ public record VectorRecord(String id, Asset asset, Optional<MediaSegment> segmen
     }
 
     public String collectionId() { return asset.collectionId(); }
+    /** Generation that produced this record, or -1 for legacy records. */
+    public long lifecycleGeneration() { return AssetLifecycleMetadata.generation(metadata).orElse(-1L); }
 
     /** Modality of the indexed representation, not necessarily the parent asset. */
     public MediaType representationModality() {
