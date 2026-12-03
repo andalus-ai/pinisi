@@ -102,6 +102,7 @@ public final class SegmentIngestionService {
     private Result ingestClaimed(CollectionDescriptor collection, MediaSource source, SourceObject object,
             Asset asset, SourceVersion version, Options options, AssetIngestionLeaseGuard lease) throws IOException {
         String checkpointId = IngestionService.checkpointId(collection.id(), source.id(), object.sourceKey(), version);
+        lease.renew();
         boolean reactivated = lifecycle != null && lifecycle.find(collection.id(), asset.id())
                 .map(state -> state.status() == AssetLifecycleStatus.TOMBSTONED).orElse(false);
         long lifecycleGeneration = AssetLifecycleCoordinator.activate(lifecycle, asset, clock);
@@ -117,6 +118,7 @@ public final class SegmentIngestionService {
         if (checkpoint == null) {
             IngestionCheckpoint known = checkpoints.find(checkpointId).orElse(null);
             if (known != null && known.status() == IngestionCheckpointStatus.COMPLETED) {
+                lease.renew();
                 promoteAndRetire(collection, asset, version);
                 return new Result(checkpointId, 0, true, false);
             }
@@ -133,6 +135,7 @@ public final class SegmentIngestionService {
                         current[0] = advance(current[0], IngestionCheckpointStatus.IN_PROGRESS,
                                 INDEXED, processed.segment().qualifiedId(), null);
                     });
+            lease.renew();
             promoteAndRetire(collection, asset, version);
             current[0] = advance(current[0], IngestionCheckpointStatus.COMPLETED,
                     COMPLETED, current[0].cursor(), null);

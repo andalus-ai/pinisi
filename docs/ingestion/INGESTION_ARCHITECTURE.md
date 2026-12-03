@@ -89,3 +89,10 @@ Inject the same durable `AssetLifecycleStore` into asset-level ingestion, segmen
 ## Per-asset ingestion lease contract
 
 `AssetIngestionLeaseStore` provides a durable, collection-scoped claim for one asset. Acquisition is atomic and succeeds only when no unexpired owner exists; every successful acquisition advances a monotonic fencing token. Renew and release compare the complete expected lease revision, so an expired or superseded owner cannot renew or release a successor's claim. Release retains the latest fencing token for stale-write detection. The in-memory implementation is for tests/embedded use; the file-backed implementation coordinates threads and processes on a shared local filesystem. Register a durable lease provider in collection deletion. The SPI/provider layer is the coordination foundation; ingestion and retrieval must be wired to it before deployments can rely on it for concurrent-writer exclusion.
+
+
+## Segment ingestion lease enforcement
+
+`SegmentIngestionService` accepts an optional `AssetIngestionLeaseStore` and acquires one claim for the collection/asset pair before lifecycle or manifest changes. It renews the exact lease revision before manifest/index mutations and before each segment write. Segment vector and lexical IDs include the fencing token, and records carry it in reserved `pinisi.ingestion.fencing-token` metadata. A failed renewal aborts the attempt before further mutations; release is compare-and-set and retains the latest token.
+
+This is intentionally an incremental integration. Asset-level `IngestionService` and source tombstone reconciliation still need the same lease enforcement, and retrieval does not yet reject stale fencing tokens. All writer paths must share one durable provider before concurrent-writer exclusion can be relied upon. Fencing-token-qualified IDs avoid overwriting a successor's records, but do not create an atomic transaction with arbitrary external index providers.
