@@ -78,6 +78,7 @@ public final class Workspace implements AutoCloseable {
     private final IngestionService ingestion;
     private final VectorSearchService search;
     private final IngestionJobs jobs;
+    private final Metrics metrics = new Metrics();
     private final List<Path> lexicalRoots = new ArrayList<>();
     private final List<Path> realRoots = new ArrayList<>();
 
@@ -120,7 +121,7 @@ public final class Workspace implements AutoCloseable {
             var processor = new ImageProcessor(ImageProcessorConfig.defaults().withMaxLongSide(config.maxLongSide()));
             this.ingestion = new IngestionService(providerId, catalog, embeddings, vectors, null, processor, checkpoints, Clock.systemUTC());
             this.search = new VectorSearchService(providerId, catalog, embeddings, vectors);
-            this.jobs = new IngestionJobs(config.ingestionThreads(), config.drain());
+            this.jobs = new IngestionJobs(config.ingestionThreads(), config.drain(), metrics::jobFinished);
         } catch (RuntimeException failure) {
             vectors.close();
             throw failure;
@@ -262,6 +263,19 @@ public final class Workspace implements AutoCloseable {
             if (!path.isEmpty() && !path.equals("/")) result = result.replace(path, "<server-path>");
         }
         return result;
+    }
+
+    Metrics metrics() { return metrics; }
+
+    /** Values read at scrape time. */
+    Metrics.Gauges gauges(int httpQueueDepth) {
+        java.util.Map<String, Long> vectorCounts = new java.util.LinkedHashMap<>();
+        List<CollectionDescriptor> all = catalog.list();
+        for (CollectionDescriptor collection : all) {
+            if (vectorCounts.size() >= Metrics.MAX_COLLECTION_SERIES) break;
+            vectorCounts.put(collection.id(), vectors.count(collection.id()));
+        }
+        return new Metrics.Gauges(all.size(), vectorCounts, jobs.activeByState(), httpQueueDepth);
     }
 
     public RuntimeConfig config() { return config; }

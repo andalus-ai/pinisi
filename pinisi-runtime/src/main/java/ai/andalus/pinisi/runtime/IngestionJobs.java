@@ -83,9 +83,14 @@ final class IngestionJobs implements AutoCloseable {
     private final List<Job> jobs = new ArrayList<>();
     private final ThreadPoolExecutor executor;
     private final Duration drain;
+    private final Consumer<View> onFinished;
 
-    IngestionJobs(int threads, Duration drain) {
+    IngestionJobs(int threads, Duration drain) { this(threads, drain, view -> { }); }
+
+    /** @param onFinished called once per job when it reaches a terminal state (used for metrics) */
+    IngestionJobs(int threads, Duration drain, Consumer<View> onFinished) {
         this.drain = drain;
+        this.onFinished = onFinished;
         this.executor = new ThreadPoolExecutor(threads, threads, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_QUEUED), runnable -> {
             Thread thread = new Thread(runnable, "pinisi-ingestion");
             thread.setDaemon(true);
@@ -138,8 +143,23 @@ final class IngestionJobs implements AutoCloseable {
         job.report = report;
         job.error = error;
         job.finishedAt = Instant.now();
+        // Observers (metrics) run before the terminal state is published, and reads of job state take this same lock, so a
+        // client that sees a job finished is guaranteed to find the metrics already updated.
+        try {
+            onFinished.accept(new View(job.id, job.collectionId, job.source, state, job.cancelRequested, job.createdAt,
+                    job.startedAt, job.finishedAt, job.progress, report, error));
+        } catch (RuntimeException observerFailure) {
+            LOG.log(System.Logger.Level.WARNING, "Job observer failed", observerFailure); // metrics must never break a job
+        }
         job.state = state;
         notifyAll();
+    }
+
+    /** Number of active jobs per state, for gauges. */
+    synchronized java.util.Map<String, Long> activeByState() {
+        java.util.Map<String, Long> counts = new java.util.HashMap<>();
+        for (Job job : jobs) if (!job.state.terminal()) counts.merge(job.state.name(), 1L, Long::sum);
+        return counts;
     }
 
     private void evictOldFinished() {
