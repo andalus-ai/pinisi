@@ -51,3 +51,8 @@ If cleanup fails, the journal records the failed component and completed stores.
 The catalog entry remains until all data stores have completed. Direct catalog
 deletion remains available for low-level metadata administration and tests, but
 bypasses index and asset cleanup.
+
+
+## Ingestion lease admission during deletion
+
+When per-asset ingestion leases are enabled, wrap the same durable lease provider in `DeletionAwareAssetIngestionLeaseStore` with the coordinator's `CollectionDeletionJournal`. Inject that wrapper into `IngestionService`, `SegmentIngestionService`, and retrieval, and register it in the coordinator's `CollectionDataStore` list. The journal tombstone is written before store cleanup, so the wrapper rejects new lease acquisitions and renewals as soon as deletion starts and continues doing so after partial failure until deletion is completed. Lease release and collection cleanup remain available. Use the same journal instance (or a provider with equivalent strongly consistent reads) across these components.
