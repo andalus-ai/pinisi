@@ -36,7 +36,17 @@ public final class DeletionAwareAssetIngestionLeaseStore implements AssetIngesti
     @Override public Optional<AssetIngestionLease> acquire(String collectionId, String assetId, String ownerId,
                                                             Instant now, Duration duration) {
         rejectDuringDeletion(collectionId);
-        return delegate.acquire(collectionId, assetId, ownerId, now, duration);
+        Optional<AssetIngestionLease> acquired = delegate.acquire(collectionId, assetId, ownerId, now, duration);
+        if (acquired.isPresent()) {
+            try {
+                // Close the check/acquire race when deletion was journaled during delegate I/O.
+                rejectDuringDeletion(collectionId);
+            } catch (RuntimeException deletionStarted) {
+                delegate.release(acquired.orElseThrow(), now);
+                throw deletionStarted;
+            }
+        }
+        return acquired;
     }
 
     @Override public Optional<AssetIngestionLease> renew(AssetIngestionLease expected, Instant now, Duration duration) {
