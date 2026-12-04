@@ -209,7 +209,7 @@ public final class IngestionService {
         Counters counters = new Counters();
         Map<String, List<IngestionCheckpoint>> existing = new HashMap<>();
         for (IngestionCheckpoint checkpoint : checkpoints.listByCollection(collection.id())) {
-            if (checkpoint.sourceId().equals(source.id())) {
+            if (checkpoint.sourceId().equals(source.id()) && isAssetCheckpoint(checkpoint)) {
                 existing.computeIfAbsent(checkpoint.sourceKey(), ignored -> new ArrayList<>()).add(checkpoint);
             }
         }
@@ -426,6 +426,11 @@ public final class IngestionService {
                     object.lastModified().toEpochMilli() + ":" + object.sizeBytes());
         }
         return null;
+    }
+
+    private static boolean isAssetCheckpoint(IngestionCheckpoint checkpoint) {
+        return !checkpoint.stage().startsWith("segment-")
+                && !checkpoint.stage().startsWith("segments-");
     }
 
     private static IngestionCheckpoint find(List<IngestionCheckpoint> previous, SourceVersion version) {
