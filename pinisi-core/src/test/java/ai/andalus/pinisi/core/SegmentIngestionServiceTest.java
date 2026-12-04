@@ -59,6 +59,38 @@ class SegmentIngestionServiceTest {
         assertEquals(2, manifests.find("videos", "asset-1").orElseThrow().activeVectorIds().size());
     }
 
+    @Test void interruptedSegmentIngestionReleasesLeaseAndRetryUsesNewFence() throws Exception {
+        var vectors = new InMemoryVectorStore();
+        var checkpoints = new InMemoryIngestionCheckpointStore();
+        var manifests = new InMemorySegmentManifestStore();
+        var calls = new AtomicInteger();
+        var leases = new InMemoryAssetIngestionLeaseStore();
+
+        var interrupted = service(vectors, checkpoints, manifests, calls, processor(true), leases);
+        assertThrows(IOException.class, () -> interrupted.ingest(COLLECTION, source(), OBJECT, ASSET,
+                OBJECT.version(), SegmentIngestionService.Options.defaults()));
+        var afterFailure = leases.find(COLLECTION.id(), ASSET.id()).orElseThrow();
+        assertNull(afterFailure.ownerId(), "failed processing must release its claim");
+        assertEquals(1, afterFailure.fencingToken());
+
+        var retry = service(vectors, checkpoints, manifests, calls, processor(false), leases);
+        var result = retry.ingest(COLLECTION, source(), OBJECT, ASSET, OBJECT.version(),
+                SegmentIngestionService.Options.defaults());
+
+        assertEquals(2, result.indexedSegments());
+        var currentLease = leases.find(COLLECTION.id(), ASSET.id()).orElseThrow();
+        assertNull(currentLease.ownerId());
+        assertEquals(2, currentLease.fencingToken(), "a recovery attempt must advance the fence");
+
+        var records = vectors.search(COLLECTION, new EmbeddingVector(SPACE, MediaType.TEXT,
+                new float[]{1, 2, 3}), 10);
+        assertEquals(2, records.stream().filter(match ->
+                "2".equals(match.record().metadata().get(AssetIngestionLeaseMetadata.FENCING_TOKEN))).count(),
+                "the successful retry must write records with its new fencing token");
+        assertTrue(manifests.find(COLLECTION.id(), ASSET.id()).orElseThrow().activeVectorIds().stream()
+                .allMatch(id -> records.stream().anyMatch(match -> match.record().id().equals(id))));
+    }
+
     @Test void changedVersionRetainsLastGoodGenerationUntilReplacementCompletes() throws Exception {
         var vectors = new InMemoryVectorStore(); var checkpoints = new InMemoryIngestionCheckpointStore();
         var manifests = new InMemorySegmentManifestStore(); var calls = new AtomicInteger();
@@ -88,6 +120,12 @@ class SegmentIngestionServiceTest {
     private static SegmentIngestionService service(InMemoryVectorStore vectors,
             InMemoryIngestionCheckpointStore checkpoints, InMemorySegmentManifestStore manifests,
             AtomicInteger calls, SegmentMediaProcessor processor) {
+        return service(vectors, checkpoints, manifests, calls, processor, null);
+    }
+
+    private static SegmentIngestionService service(InMemoryVectorStore vectors,
+            InMemoryIngestionCheckpointStore checkpoints, InMemorySegmentManifestStore manifests,
+            AtomicInteger calls, SegmentMediaProcessor processor, InMemoryAssetIngestionLeaseStore leases) {
         EmbeddingExecutor executor = new EmbeddingExecutor() {
             @Override public boolean supportsPair(String provider, MediaType query, MediaType document) {
                 return "test".equals(provider) && query == MediaType.TEXT && document == MediaType.TEXT;
@@ -100,7 +138,7 @@ class SegmentIngestionServiceTest {
         };
         var processing = new SegmentProcessingService(new SegmentMediaProcessorRegistry(List.of(processor)));
         return new SegmentIngestionService("test", executor, processing, vectors, null, checkpoints, manifests,
-                Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+                null, leases, Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
     }
     private static SegmentMediaProcessor processor(boolean fail) {
         return new SegmentMediaProcessor() {
