@@ -34,7 +34,7 @@ IngestionCheckpoint is immutable progress for one source object version. It reco
 - listIncomplete returns IN_PROGRESS and FAILED checkpoints for recovery/retry; COMPLETED work is excluded.
 - replace is an atomic compare-and-set against the complete expected value and advances the revision by exactly one.
 
-Checkpoint only after the corresponding durable writes have completed. A restart resumes from the last committed checkpoint; a stale worker must not overwrite a newer revision. Cursors are opaque and must not be interpreted by generic orchestration code.
+Checkpoint only after the corresponding durable writes have completed. A restart resumes from the last committed checkpoint; a stale worker must not overwrite a newer revision. Cursors are opaque and must not be interpreted by generic orchestration code. Asset-level and segment-level workflows may share a provider, but must never share checkpoint IDs. Asset-level recovery ignores legacy segment-stage checkpoints; newly written segment checkpoints are namespaced separately.
 
 The in-memory provider is process-local and intended for embedded use/tests; it is not durable across restarts. Production deployments must supply a durable checkpoint provider before claiming crash recovery.
 
