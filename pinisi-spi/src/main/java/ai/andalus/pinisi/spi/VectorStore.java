@@ -84,6 +84,23 @@ public interface VectorStore extends CollectionDataStore {
      * Providers should override this operation; the default fails explicitly
      * rather than silently leaving segment records behind.
      */
+    /**
+     * Removes records of an asset that a newer fenced write has superseded: those whose fencing token (see
+     * {@code AssetIngestionLeaseMetadata}) is strictly below {@code currentFencingToken}, or that carry none.
+     *
+     * <p>This is safe to call from a stale worker. Retrieval already hides every record below the asset's latest token, and this
+     * method can only ever reach records below the <em>caller's</em> token, so it can never delete the current owner's record
+     * (which has a higher one). That is why it exists instead of {@link #deleteAsset}, which would.</p>
+     *
+     * <p>Defaulted to a no-op so existing stores keep compiling; such a store just keeps the hidden records.</p>
+     *
+     * @return how many records were removed
+     * @throws IllegalArgumentException for a blank id or a negative token
+     */
+    default long deleteSupersededByFencingToken(String collectionId, String assetId, long currentFencingToken) {
+        return 0;
+    }
+
     default long deleteAsset(String collectionId, String assetId) {
         throw new UnsupportedOperationException("This vector store does not support asset-scoped deletion");
     }

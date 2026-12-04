@@ -137,6 +137,15 @@ public final class FileVectorStore implements VectorStore, AutoCloseable {
         return index.delete(collectionId, vectorId);
     }
 
+    @Override public synchronized long deleteSupersededByFencingToken(String collectionId, String assetId, long currentFencingToken) {
+        ensureWritable();
+        long removed = 0;
+        for (String vectorId : index.supersededVectorIds(collectionId, assetId, currentFencingToken)) {
+            if (delete(collectionId, vectorId)) removed++; // logged, so a restart does not bring the record back
+        }
+        return removed;
+    }
+
     @Override public synchronized long deleteAsset(String collectionId, String assetId) {
         ensureWritable();
         requireText(collectionId, "collectionId");

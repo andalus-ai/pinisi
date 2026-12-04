@@ -149,6 +149,25 @@ public final class InMemoryVectorStore implements VectorStore {
                 requireText(vectorId, "vectorId"))) != null;
     }
 
+    /** Vector ids of the asset's records that a write under {@code currentFencingToken} supersedes. */
+    synchronized List<String> supersededVectorIds(String collectionId, String assetId, long currentFencingToken) {
+        String collection = requireText(collectionId, "collectionId");
+        String asset = requireText(assetId, "assetId");
+        if (currentFencingToken < 0) throw new IllegalArgumentException("currentFencingToken must not be negative");
+        return records.entrySet().stream()
+                .filter(entry -> entry.getKey().collectionId.equals(collection))
+                .filter(entry -> entry.getValue().asset().id().equals(asset))
+                .filter(entry -> ai.andalus.pinisi.api.AssetIngestionLeaseMetadata.fencingToken(entry.getValue().metadata())
+                        .map(token -> token < currentFencingToken).orElse(true))
+                .map(entry -> entry.getKey().vectorId).toList();
+    }
+
+    @Override public synchronized long deleteSupersededByFencingToken(String collectionId, String assetId, long currentFencingToken) {
+        List<String> superseded = supersededVectorIds(collectionId, assetId, currentFencingToken);
+        for (String vectorId : superseded) records.remove(new Key(collectionId, vectorId));
+        return superseded.size();
+    }
+
     @Override public synchronized long deleteAsset(String collectionId, String assetId) {
         String collection = requireText(collectionId, "collectionId");
         String asset = requireText(assetId, "assetId");

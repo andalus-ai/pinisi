@@ -301,6 +301,7 @@ public final class IngestionService {
                         + (lease.fencingToken() < 0 ? "" : "#f" + lease.fencingToken());
                 lease.renew();
                 vectors.upsert(collection, new VectorRecord(vectorId, asset, vector, indexedMetadata));
+                removeSupersededRecords(collection, asset, lease.fencingToken());
                 lease.renew();
                 checkpoint = advance(checkpoint, IngestionCheckpointStatus.COMPLETED, STAGE_INDEXED, null);
                 counters.indexed++;
@@ -318,6 +319,20 @@ public final class IngestionService {
             }
         }
     }
+    /**
+     * Fenced writes use a new record id per fencing token, so the previous version's record is not overwritten. Retrieval already
+     * hides it; this removes it so the index does not grow with every change. The new record is already written and visible, so a
+     * failure here only leaves garbage and must not fail the object.
+     */
+    private void removeSupersededRecords(CollectionDescriptor collection, Asset asset, long fencingToken) {
+        if (fencingToken < 0) return; // unfenced: the same id was just overwritten
+        try {
+            vectors.deleteSupersededByFencingToken(collection.id(), asset.id(), fencingToken);
+        } catch (RuntimeException leftoversOnly) {
+            // The hidden records stay until the next change of this asset or its removal.
+        }
+    }
+
     /** Creates or takes over the checkpoint for this version; null means another worker won the race. */
     private IngestionCheckpoint acquire(CollectionDescriptor collection, MediaSource source, SourceObject object,
                                         SourceVersion version, IngestionCheckpoint known) {
