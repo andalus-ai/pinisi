@@ -31,6 +31,7 @@ This roadmap describes intended milestones, not implemented features. Release re
 - [x] Add incremental update/delete reconciliation (`IngestionService`; collection deletion also drops checkpoints via `CheckpointCollectionData`).
 - [x] Add REST server and CLI (`pinisi-runtime`, see `docs/api/REST_API.md`: bearer-token auth, loopback by default, allow-listed ingestion roots, cancellable jobs).
 - [x] Add operational metrics, health check and limits (`/metrics` in Prometheus format with bounded cardinality; global rate limit and search-concurrency cap; see `docs/api/REST_API.md`).
+- [x] Wire fenced ingestion into the runtime (`--fenced-ingestion`: leases, lifecycle generations, fenced retrieval, crash recovery at startup, superseded-record cleanup).
 - [ ] Add TLS and per-client quotas to the runtime (needs client identity; today: put a reverse proxy or gateway in front).
 
 ## M3 — Audio, video and document retrieval

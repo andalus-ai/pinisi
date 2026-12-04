@@ -275,6 +275,9 @@ public final class PinisiCli {
         if (job.get("error") != null) sb.append("\n  error: ").append(job.get("error"));
         Object report = job.get("report");
         if (report instanceof Map<?, ?> r) {
+            if (r.get("contended") instanceof Number skipped && skipped.longValue() > 0) {
+                sb.append("\n  skipped: ").append(skipped).append(" object(s) held by another writer; run the ingestion again once it has finished");
+            }
             for (Object f : (List<?>) r.get("failures")) {
                 Map<?, ?> failure = (Map<?, ?>) f;
                 sb.append("\n  failed: ").append(failure.get("sourceKey")).append(" -> ").append(failure.get("message"));

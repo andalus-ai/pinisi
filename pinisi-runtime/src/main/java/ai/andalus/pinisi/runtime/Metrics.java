@@ -30,7 +30,7 @@ final class Metrics {
     private static final double[] BUCKETS = {0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10};
     private static final List<String> REJECTION_REASONS = List.of("unauthorized", "rate_limit", "search_concurrency", "too_many_jobs");
     private static final List<String> JOB_STATES = List.of("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED");
-    private static final List<String> OBJECT_RESULTS = List.of("indexed", "unchanged", "failed", "removed", "skipped_unsupported");
+    private static final List<String> OBJECT_RESULTS = List.of("indexed", "unchanged", "failed", "removed", "skipped_unsupported", "contended");
 
     private static final class Histogram {
         final LongAdder[] buckets = new LongAdder[BUCKETS.length];
@@ -55,6 +55,7 @@ final class Metrics {
     private final ConcurrentMap<String, LongAdder> jobsFinished = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, LongAdder> objects = new ConcurrentHashMap<>();
     private final AtomicInteger inFlight = new AtomicInteger();
+    private volatile long startupLeasesReleased;
     private final long startedNanos = System.nanoTime();
 
     Metrics() {
@@ -62,6 +63,9 @@ final class Metrics {
         JOB_STATES.forEach(s -> jobsFinished.put(s, new LongAdder()));
         OBJECT_RESULTS.forEach(r -> objects.put(r, new LongAdder()));
     }
+
+    /** Recorded once at startup: leases left held by a process that did not shut down cleanly. */
+    void startupLeasesReleased(long count) { startupLeasesReleased = count; }
 
     void requestStarted() { inFlight.incrementAndGet(); }
 
@@ -89,6 +93,7 @@ final class Metrics {
             objects.get("failed").add(report.failed());
             objects.get("removed").add(report.removed());
             objects.get("skipped_unsupported").add(report.skippedUnsupported());
+            objects.get("contended").add(report.contended());
         }
     }
 
@@ -128,8 +133,11 @@ final class Metrics {
         for (String state : List.of("QUEUED", "RUNNING")) {
             sample(out, "pinisi_ingestion_jobs", labels("state", state), gauges.activeJobsByState().getOrDefault(state, 0L));
         }
-        header(out, "pinisi_ingestion_objects_total", "counter", "Objects handled by finished ingestion jobs, by outcome.");
+        header(out, "pinisi_ingestion_objects_total", "counter", "Objects handled by finished ingestion jobs, by outcome ('contended' = skipped because another writer held the asset).");
         new TreeMap<>(objects).forEach((result, count) -> sample(out, "pinisi_ingestion_objects_total", labels("result", result), count.sum()));
+
+        header(out, "pinisi_startup_leases_released", "gauge", "Ingestion leases released at startup because a previous process did not shut down cleanly (fenced ingestion only).");
+        sample(out, "pinisi_startup_leases_released", "", startupLeasesReleased);
 
         header(out, "pinisi_collections", "gauge", "Number of collections.");
         sample(out, "pinisi_collections", "", gauges.collections());

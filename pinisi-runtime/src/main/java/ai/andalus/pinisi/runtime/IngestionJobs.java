@@ -34,7 +34,7 @@ final class IngestionJobs implements AutoCloseable {
         QUEUED, RUNNING,
         /** The whole source was processed and every object succeeded. */
         SUCCEEDED,
-        /** The whole source was processed but some objects failed; the report lists them. */
+        /** The whole source was listed but some objects failed or were skipped because another writer held them; see the report. */
         PARTIAL,
         /** The job itself failed (for example the source could not be listed). */
         FAILED,
@@ -127,7 +127,7 @@ final class IngestionJobs implements AutoCloseable {
         job.state = State.RUNNING;
         try {
             IngestionService.Report report = task.run(() -> job.cancelRequested, progress -> job.progress = progress);
-            State end = report.cancelled() ? State.CANCELLED : report.failed() > 0 ? State.PARTIAL : State.SUCCEEDED;
+            State end = report.cancelled() ? State.CANCELLED : report.succeeded() ? State.SUCCEEDED : State.PARTIAL;
             finish(job, end, report, null);
         } catch (IOException failure) {
             LOG.log(System.Logger.Level.WARNING, "Ingestion job " + job.id + " failed", failure);

@@ -19,7 +19,7 @@ The classpath must include an embedding provider module. Providers are discovere
 The `pinisi-example` module registers a colour-only demo provider, which is enough to try everything below.
 
 Server options: `--data DIR` (required), `--bind` (default `127.0.0.1`), `--port` (8080), `--provider`,
-`--allow-root DIR` (repeatable), `--max-long-side`, `--max-body-bytes`, `--ingestion-threads`, `--drain-seconds`.
+`--allow-root DIR` (repeatable), `--max-long-side`, `--max-body-bytes`, `--ingestion-threads`, `--drain-seconds`, `--rate-limit`, `--max-concurrent-searches`, `--fenced-ingestion`.
 Run `PinisiServer --help` for the full text. SIGTERM shuts down cleanly: running ingestion is cancelled and resumes
 from its durable checkpoints next time.
 
@@ -58,8 +58,8 @@ All bodies are JSON. Errors have the shape `{"error":{"code":"...","message":"..
 
 ### Jobs
 
-States: `QUEUED`, `RUNNING`, `SUCCEEDED`, `PARTIAL` (the whole source was processed but some objects failed; the report
-lists them), `FAILED` (the job itself failed, for example the directory could not be listed) and `CANCELLED`.
+States: `QUEUED`, `RUNNING`, `SUCCEEDED`, `PARTIAL` (the whole source was listed but some objects failed, or were skipped
+because another writer held them (`report.contended`); the report lists the failures, and re-running picks up the skipped ones), `FAILED` (the job itself failed, for example the directory could not be listed) and `CANCELLED`.
 
 The same source cannot be ingested into a collection twice at once (`409 ingestion_in_progress`). At most 16 jobs queue;
 beyond that the answer is `429 too_many_jobs` with `Retry-After`. Cancellation is cooperative: the object being embedded
@@ -107,7 +107,8 @@ Exit codes: `0` success, `1` error, `2` usage mistake, `3` an ingestion job fini
 | `http_requests_in_flight`, `http_queue_depth` | gauge | Saturation: sustained non-zero queue depth means all worker threads are busy. |
 | `requests_rejected_total{reason}` | counter | `unauthorized`, `rate_limit`, `search_concurrency`, `too_many_jobs`. |
 | `ingestion_jobs_total{state}`, `ingestion_jobs{state}` | counter, gauge | Finished jobs by outcome; jobs currently queued or running. |
-| `ingestion_objects_total{result}` | counter | `indexed`, `unchanged`, `failed`, `removed`, `skipped_unsupported`. |
+| `ingestion_objects_total{result}` | counter | `indexed`, `unchanged`, `failed`, `removed`, `skipped_unsupported`, `contended`. |
+| `startup_leases_released` | gauge | Leases released at startup after an unclean shutdown (fenced ingestion only). |
 | `collections`, `collection_vectors{collection}` | gauge | Collection count; vectors per collection (first 200 by id). |
 | `jvm_memory_used_bytes`, `jvm_memory_max_bytes`, `process_uptime_seconds` | gauge | Process basics. |
 
@@ -116,6 +117,24 @@ requested path, and everything unrecognised is the single label `unmatched`; unk
 A client cannot grow the metric set by requesting random URLs. The only data-driven label is the collection id on
 `collection_vectors`, capped at 200 series. Counters that can occur exist at zero from startup. Metrics contain no
 tokens, paths or object names.
+
+### Fenced ingestion
+
+`--fenced-ingestion` (off by default) switches ingestion to the durable per-asset protocol described in
+`docs/ingestion/INGESTION_ARCHITECTURE.md`: each asset is claimed with a lease before it is touched, its records carry a
+generation and a fencing token, and search hides records that are no longer current. Existing data keeps working when the flag
+is turned on, and fencing state on disk is cleaned up with its collection even if the flag is later turned off.
+
+- **Crash recovery.** A process that is killed mid-object leaves its lease held for up to 5 minutes, and a restarted process
+  cannot take it over. Because the server holds the data directory exclusively, every lease recorded at startup belongs to a
+  dead process, so the server releases them all when it starts. `pinisi_startup_leases_released` reports how many (non-zero
+  means the previous shutdown was not clean). Fencing tokens keep increasing across the recovery.
+- **Skipped objects are not success.** An object held by another writer is skipped; the job is then `PARTIAL`, `jobs get`
+  prints `skipped: N`, `ingest --wait` exits 3, and `pinisi_ingestion_objects_total{result="contended"}` counts it.
+- **No growth.** Re-indexing a changed file removes its superseded records instead of leaving them hidden.
+- **Cost.** Two extra durable stores (`lifecycle/`, `leases/`) under the data directory and a few extra file writes per object.
+  Within one process the default mode is already safe, so this mainly prepares the ground for several writers sharing one
+  provider; it does not make `FileVectorStore` multi-process (one owner per directory still applies).
 
 ### Overload protection
 

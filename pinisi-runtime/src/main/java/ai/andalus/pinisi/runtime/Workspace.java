@@ -12,6 +12,10 @@ import ai.andalus.pinisi.connector.filesystem.LocalFileSystemImageSource;
 import ai.andalus.pinisi.core.CheckpointCollectionData;
 import ai.andalus.pinisi.core.DefaultCollectionCatalog;
 import ai.andalus.pinisi.core.DefaultCollectionLifecycleCoordinator;
+import ai.andalus.pinisi.core.DenseVectorRetrievalStrategy;
+import ai.andalus.pinisi.core.FileAssetIngestionLeaseStore;
+import ai.andalus.pinisi.core.FileAssetLifecycleStore;
+import ai.andalus.pinisi.core.MediaProcessingService;
 import ai.andalus.pinisi.core.DeletionAwareCollectionCatalog;
 import ai.andalus.pinisi.core.FileCollectionDeletionJournal;
 import ai.andalus.pinisi.core.FileCollectionStore;
@@ -23,6 +27,7 @@ import ai.andalus.pinisi.core.MultimodalEmbeddingService;
 import ai.andalus.pinisi.core.VectorSearchService;
 import ai.andalus.pinisi.processor.image.ImageProcessor;
 import ai.andalus.pinisi.processor.image.ImageProcessorConfig;
+import ai.andalus.pinisi.spi.CollectionDataStore;
 import ai.andalus.pinisi.spi.MultimodalEmbeddingProvider;
 
 import java.io.IOException;
@@ -33,6 +38,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +85,8 @@ public final class Workspace implements AutoCloseable {
     private final VectorSearchService search;
     private final IngestionJobs jobs;
     private final Metrics metrics = new Metrics();
+    private final boolean fenced;
+    private static final System.Logger LOG = System.getLogger("pinisi.runtime.workspace");
     private final List<Path> lexicalRoots = new ArrayList<>();
     private final List<Path> realRoots = new ArrayList<>();
 
@@ -109,18 +117,45 @@ public final class Workspace implements AutoCloseable {
         var journal = new FileCollectionDeletionJournal(data.resolve("journal"));
         var rawCatalog = new DefaultCollectionCatalog(new FileCollectionStore(data.resolve("collections")));
         this.catalog = new DeletionAwareCollectionCatalog(rawCatalog, journal);
+        // Taking the vector store's exclusive directory lock proves this process is the only owner of the workspace.
         this.vectors = new FileVectorStore(data.resolve("vectors"));
         try {
             var checkpoints = new FileIngestionCheckpointStore(data.resolve("checkpoints"));
+
+            // Lifecycle and lease records belong to their collection. Clean them on deletion whenever they exist on disk,
+            // even if --fenced-ingestion was switched off since, so a recreated collection never inherits stale state.
+            boolean fenced = config.fencedIngestion();
+            boolean fencedDataPresent = Files.isDirectory(data.resolve("lifecycle")) || Files.isDirectory(data.resolve("leases"));
+            FileAssetLifecycleStore assetLifecycles = fenced || fencedDataPresent ? new FileAssetLifecycleStore(data.resolve("lifecycle")) : null;
+            FileAssetIngestionLeaseStore assetLeases = fenced || fencedDataPresent ? new FileAssetIngestionLeaseStore(data.resolve("leases")) : null;
+            List<CollectionDataStore> owned = new ArrayList<>(List.of(vectors, new CheckpointCollectionData(checkpoints)));
+            if (assetLifecycles != null) owned.add(assetLifecycles);
+            if (assetLeases != null) owned.add(assetLeases);
+            this.fenced = fenced;
+
             // The coordinator needs the raw catalog: it must still see a collection whose deletion is half done.
-            this.lifecycle = new DefaultCollectionLifecycleCoordinator(rawCatalog,
-                    List.of(vectors, new CheckpointCollectionData(checkpoints)), journal);
+            this.lifecycle = new DefaultCollectionLifecycleCoordinator(rawCatalog, owned, journal);
             this.lifecycle.resumePendingDeletions();
+
+            if (fenced) {
+                // A lease left by a process that was killed would otherwise block its asset for up to 5 minutes, because the
+                // new process has different owner ids. We own the workspace exclusively, so every recorded holder is dead.
+                long released = assetLeases.releaseAllHeld(Instant.now());
+                metrics.startupLeasesReleased(released);
+                if (released > 0) {
+                    LOG.log(System.Logger.Level.WARNING, "Released " + released
+                            + " ingestion lease(s) left by a previous process that did not shut down cleanly");
+                }
+            }
 
             var embeddings = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(providers));
             var processor = new ImageProcessor(ImageProcessorConfig.defaults().withMaxLongSide(config.maxLongSide()));
-            this.ingestion = new IngestionService(providerId, catalog, embeddings, vectors, null, processor, checkpoints, Clock.systemUTC());
-            this.search = new VectorSearchService(providerId, catalog, embeddings, vectors);
+            this.ingestion = new IngestionService(providerId, catalog, embeddings, vectors, null, checkpoints, Clock.systemUTC(),
+                    MediaProcessingService.withProcessor(processor), null, fenced ? assetLifecycles : null, fenced ? assetLeases : null);
+            this.search = fenced
+                    ? new VectorSearchService(providerId, catalog, embeddings, vectors, null, new DenseVectorRetrievalStrategy(),
+                            null, assetLifecycles, assetLeases)
+                    : new VectorSearchService(providerId, catalog, embeddings, vectors);
             this.jobs = new IngestionJobs(config.ingestionThreads(), config.drain(), metrics::jobFinished);
         } catch (RuntimeException failure) {
             vectors.close();
@@ -146,6 +181,9 @@ public final class Workspace implements AutoCloseable {
     }
 
     public String providerId() { return providerId; }
+
+    /** Whether ingestion claims assets with durable leases and retrieval hides stale writes. */
+    public boolean fencedIngestion() { return fenced; }
 
     // ---- collections ---------------------------------------------------------------------------
 

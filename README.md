@@ -63,7 +63,7 @@ A checkpoint-backed Aljabr integration and persistent vector store are not yet b
 - `LocalFileSystemImageSource`: local image folders with key-based pagination, symlink and path-escape protection.
 - `pinisi-processor-image` (optional, JDK-only): treats images as untrusted input. It rejects decompression bombs from the header before allocating pixels, applies EXIF orientation, flattens transparency, scales to the size your provider wants, and strips source metadata. Supports PNG, JPEG, GIF, BMP and TIFF; WebP/HEIC/AVIF are not supported. Pass an `ImageProcessor` to `IngestionService`; details and limits in `docs/integrations/IMAGE_PROCESSOR.md`.
 
-- `pinisi-runtime`: a standalone REST server and a thin CLI over a durable workspace, on the JDK's own HTTP server/client (no framework). Loopback by default, bearer-token auth, ingestion only from allow-listed directories, cancellable background jobs, and responses that never expose server paths or embeddings. See `docs/api/REST_API.md`. It also serves Prometheus metrics (`/metrics`) and offers a global rate limit and a cap on concurrent searches.
+- `pinisi-runtime`: a standalone REST server and a thin CLI over a durable workspace, on the JDK's own HTTP server/client (no framework). Loopback by default, bearer-token auth, ingestion only from allow-listed directories, cancellable background jobs, and responses that never expose server paths or embeddings. See `docs/api/REST_API.md`. It also serves Prometheus metrics (`/metrics`), offers a global rate limit and a cap on concurrent searches, and can run the durable per-asset lease and fencing protocol (`--fenced-ingestion`).
 
 ### Try it
 
