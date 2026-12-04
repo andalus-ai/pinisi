@@ -209,7 +209,7 @@ public final class IngestionService {
         Counters counters = new Counters();
         Map<String, List<IngestionCheckpoint>> existing = new HashMap<>();
         for (IngestionCheckpoint checkpoint : checkpoints.listByCollection(collection.id())) {
-            if (checkpoint.sourceId().equals(source.id()) && isAssetCheckpoint(checkpoint)) {
+            if (checkpoint.sourceId().equals(source.id())) {
                 existing.computeIfAbsent(checkpoint.sourceKey(), ignored -> new ArrayList<>()).add(checkpoint);
             }
         }
@@ -349,7 +349,7 @@ public final class IngestionService {
     /** Best effort: leftovers are harmless because {@link #isMostRecent} never trusts them. */
     private void retireSuperseded(List<IngestionCheckpoint> previous, String finishedId, AssetIngestionLeaseGuard lease) {
         for (IngestionCheckpoint old : previous) {
-            if (old.id().equals(finishedId)) continue;
+            if (old.id().equals(finishedId) || !isAssetCheckpoint(old)) continue;
             try {
                 lease.renew();
                 checkpoints.delete(old);
@@ -366,7 +366,8 @@ public final class IngestionService {
      */
     private static boolean isMostRecent(IngestionCheckpoint known, List<IngestionCheckpoint> previous) {
         for (IngestionCheckpoint other : previous) {
-            if (!other.id().equals(known.id()) && !known.updatedAt().isAfter(other.updatedAt())) return false;
+            if (isAssetCheckpoint(other) && !other.id().equals(known.id())
+                    && !known.updatedAt().isAfter(other.updatedAt())) return false;
         }
         return true;
     }
@@ -435,7 +436,7 @@ public final class IngestionService {
 
     private static IngestionCheckpoint find(List<IngestionCheckpoint> previous, SourceVersion version) {
         for (IngestionCheckpoint checkpoint : previous) {
-            if (checkpoint.sourceVersion().equals(version)) return checkpoint;
+            if (isAssetCheckpoint(checkpoint) && checkpoint.sourceVersion().equals(version)) return checkpoint;
         }
         return null;
     }
