@@ -113,3 +113,16 @@ class CrossInstanceIngestionFencingTest {
                 vectors, null, null, lifecycles, leases);
         return new DenseVectorRetrievalStrategy().retrieve(context);
 }
+
+    private static EmbeddingExecutor embeddings() {
+        return new EmbeddingExecutor() {
+            @Override public boolean supportsPair(String provider, MediaType query, MediaType target) {
+                return "test".equals(provider) && query == MediaType.TEXT && target == MediaType.VIDEO;
+            }
+            @Override public EmbeddingResponse embed(String provider, EmbeddingRequest request) {
+                return new EmbeddingResponse(List.of(new EmbeddingResult("query",
+                        new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 0, 0}))));
+            }
+        };
+    }
+}
