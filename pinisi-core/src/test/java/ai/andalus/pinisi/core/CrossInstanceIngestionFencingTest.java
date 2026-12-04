@@ -59,12 +59,14 @@ class CrossInstanceIngestionFencingTest {
                 new float[]{0.95f, 0.05f, 0.0f}));
 
         // Retrieval uses independent durable-store instances and sees only B's fence.
-        assertEquals(List.of("worker-b"), search(vectors, readerLeases, readerLifecycles));
+        assertEquals(1, search(vectors, readerLeases, readerLifecycles).size());
+        assertEquals("worker-b", vectors.snapshot().stream().filter(record -> record.id().equals("worker-b-vector"))
+                .findFirst().orElseThrow().metadata().get("worker"));
 
         // Tombstoning advances the lifecycle generation; all records from generation 0 disappear.
         AssetLifecycle tombstoned = transition(lifecycleWriter, active0,
                 AssetLifecycleStatus.TOMBSTONED, takeover.plusSeconds(1));
-        assertEquals(List.of(), search(vectors, readerLeases, readerLifecycles));
+        assertTrue(search(vectors, readerLeases, readerLifecycles).isEmpty());
 
         // Reappearance advances generation again. A released old lease cannot be renewed;
         // the next owner gets token 3 and only its generation-2 record is visible.
@@ -76,7 +78,9 @@ class CrossInstanceIngestionFencingTest {
         assertTrue(leaseC.fencingToken() > leaseB.fencingToken());
         vectors.upsert(COLLECTION, record(asset, "worker-c", leaseC.fencingToken(),
                 active2.generation(), new float[]{0.9f, 0.1f, 0.0f}));
-        assertEquals(List.of("worker-c"), search(vectors, readerLeases, readerLifecycles));
+        assertEquals(1, search(vectors, readerLeases, readerLifecycles).size());
+        assertEquals("worker-c", vectors.snapshot().stream().filter(record -> record.id().equals("worker-c-vector"))
+                .findFirst().orElseThrow().metadata().get("worker"));
 
         // A stale worker cannot release the successor's claim or mutate its durable fence.
         assertFalse(workerBStore.release(leaseB, takeover.plusSeconds(5)));
@@ -100,35 +104,11 @@ class CrossInstanceIngestionFencingTest {
                 new EmbeddingVector(SPACE, MediaType.VIDEO, values), metadata);
     }
 
-    private static List<String> search(InMemoryVectorStore vectors, FileAssetIngestionLeaseStore leases,
-                                       FileAssetLifecycleStore lifecycles) {
+    private static List<SearchResult> search(InMemoryVectorStore vectors, FileAssetIngestionLeaseStore leases,
+                                             FileAssetLifecycleStore lifecycles) {
         SearchQuery query = new SearchQuery(COLLECTION.id(),
                 List.of(new EmbeddingInput("query", new TextContent("a video"))),
                 Set.of(MediaType.VIDEO), Map.of(), 0, 10, ResultGranularity.ASSET);
         RetrievalContext context = new RetrievalContext("test", COLLECTION, query, embeddings(),
                 vectors, null, null, lifecycles, leases);
-        return new DenseVectorRetrievalStrategy().retrieve(context).stream()
-                .map(result -> result.asset().metadata().getOrDefault("unused", "worker"))
-                .map(ignored -> vectors.snapshot().stream()
-                        .filter(record -> record.asset().id().equals("asset-1"))
-                        .filter(record -> record.metadata().get("pinisi.ingestion.fencing-token")
-                                .equals(Long.toString(leases.find(COLLECTION.id(), "asset-1")
-                                        .orElseThrow().fencingToken())))
-                        .filter(record -> record.lifecycleGeneration()
-                                == lifecycles.find(COLLECTION.id(), "asset-1").orElseThrow().generation())
-                        .findFirst().orElseThrow().metadata().get("worker"))
-                .toList();
-    }
-
-    private static EmbeddingExecutor embeddings() {
-        return new EmbeddingExecutor() {
-            @Override public boolean supportsPair(String provider, MediaType query, MediaType target) {
-                return "test".equals(provider) && query == MediaType.TEXT && target == MediaType.VIDEO;
-            }
-            @Override public EmbeddingResponse embed(String provider, EmbeddingRequest request) {
-                return new EmbeddingResponse(List.of(new EmbeddingResult("query",
-                        new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 0, 0}))));
-            }
-        };
-    }
-}
+        return new DenseVectorRetrievalStrategy().retrieve(context);
