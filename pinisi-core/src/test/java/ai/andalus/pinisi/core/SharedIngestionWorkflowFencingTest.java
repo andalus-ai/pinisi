@@ -130,7 +130,7 @@ class SharedIngestionWorkflowFencingTest {
             @Override public void process(Asset sourceAsset, java.io.InputStream input,
                     ai.andalus.pinisi.spi.SegmentSink sink) throws IOException {
                 sink.accept(new ProcessedSegment(new MediaSegment("caption", sourceAsset.id(), MediaType.TEXT,
-                        new TextPosition(0, 7), Map.of()), new TextContent("a red bicycle")));
+                        new OrdinalRangePosition(OrdinalRangePosition.Unit.CHARACTER, 0, 7), Map.of()), new TextContent("a red bicycle")));
             }
         };
         var processing = new SegmentProcessingService(new SegmentMediaProcessorRegistry(List.of(processor)));
