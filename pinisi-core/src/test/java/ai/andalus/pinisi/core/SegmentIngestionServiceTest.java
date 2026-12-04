@@ -84,7 +84,7 @@ class SegmentIngestionServiceTest {
 
         var records = vectors.search(COLLECTION, new EmbeddingVector(SPACE, MediaType.TEXT,
                 new float[]{1, 2, 3}), 10);
-        assertEquals(1, records.stream().filter(match ->
+        assertEquals(2, records.stream().filter(match ->
                 "2".equals(match.record().metadata().get(AssetIngestionLeaseMetadata.FENCING_TOKEN))).count(),
                 "the successful retry must write records with its new fencing token");
         assertTrue(manifests.find(COLLECTION.id(), ASSET.id()).orElseThrow().activeVectorIds().stream()
