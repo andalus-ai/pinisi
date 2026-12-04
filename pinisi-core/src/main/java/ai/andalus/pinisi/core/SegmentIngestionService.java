@@ -93,7 +93,7 @@ public final class SegmentIngestionService {
         try (AssetIngestionLeaseGuard lease = AssetIngestionLeaseGuard.acquire(
                 leases, collection.id(), asset.id(), clock)) {
             if (lease == null) return new Result(
-                    IngestionService.checkpointId(collection.id(), source.id(), object.sourceKey(), version),
+                    segmentCheckpointId(collection.id(), source.id(), object.sourceKey(), version),
                     0, false, true);
             return ingestClaimed(collection, source, object, asset, version, options, lease);
         }
@@ -101,7 +101,7 @@ public final class SegmentIngestionService {
 
     private Result ingestClaimed(CollectionDescriptor collection, MediaSource source, SourceObject object,
             Asset asset, SourceVersion version, Options options, AssetIngestionLeaseGuard lease) throws IOException {
-        String checkpointId = IngestionService.checkpointId(collection.id(), source.id(), object.sourceKey(), version);
+        String checkpointId = segmentCheckpointId(collection.id(), source.id(), object.sourceKey(), version);
         lease.renew();
         boolean reactivated = lifecycle != null && lifecycle.find(collection.id(), asset.id())
                 .map(state -> state.status() == AssetLifecycleStatus.TOMBSTONED).orElse(false);
@@ -321,6 +321,12 @@ public final class SegmentIngestionService {
         if (!checkpoints.replace(current, next))
             throw new IllegalStateException("Checkpoint " + current.id() + " was modified by another worker");
         return next;
+    }
+
+    /** Keeps segment progress independent from the asset-level embedding checkpoint. */
+    static String segmentCheckpointId(String collectionId, String sourceId, String sourceKey, SourceVersion version) {
+        return digest("segment-ingestion\\u0000" +
+                IngestionService.checkpointId(collectionId, sourceId, sourceKey, version));
     }
 
     static String vectorId(Asset asset, MediaSegment segment) {
