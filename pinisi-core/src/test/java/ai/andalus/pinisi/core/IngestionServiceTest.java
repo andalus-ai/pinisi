@@ -238,6 +238,47 @@ class IngestionServiceTest {
                 .noneMatch(c -> c.sourceKey().equals("img-2.png")));
     }
 
+    @Test void tombstoneRemovesAssetWhoseOnlyCheckpointIsSegmentProcessing() throws Exception {
+        var manifestStore = new InMemorySegmentManifestStore();
+        var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        var configured = new IngestionService("test", catalog, executor, vectors, lexical,
+                checkpointStore, new TickingClock(), MediaProcessingService.defaults(), manifestStore);
+
+        String sourceKey = "video.mp4";
+        String assetId = IngestionService.assetId(COLLECTION, "fake", sourceKey);
+        SourceVersion version = new SourceVersion(SourceVersionKind.PROVIDER_VERSION, "v1");
+        Instant indexedAt = Instant.parse("2026-06-01T00:00:00Z");
+        String segmentCheckpointId = SegmentIngestionService.segmentCheckpointId(
+                COLLECTION, "fake", sourceKey, version);
+        var segmentCheckpoint = new IngestionCheckpoint(segmentCheckpointId, "fake", COLLECTION,
+                sourceKey, version, "segment-indexed", null, IngestionCheckpointStatus.COMPLETED,
+                0, indexedAt, null);
+        assertTrue(checkpointStore.create(segmentCheckpoint));
+
+        Asset asset = assetOf(sourceKey);
+        vectors.upsert(collection, new VectorRecord("video-segment-1", asset,
+                new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 2, 3}), Map.of()));
+        lexical.upsert(collection, new LexicalDocument("video-lexical-1", asset,
+                "spoken words from video", Map.of()));
+        var manifest = new SegmentManifest(COLLECTION, assetId, "fake", sourceKey, 0,
+                version, Set.of("video-segment-1"), Set.of("video-lexical-1"),
+                null, Set.of(), Set.of(), Set.of(), Set.of(), indexedAt);
+        assertTrue(manifestStore.create(manifest));
+        assertEquals(1, vectors.count(COLLECTION));
+        assertEquals(1, lexical.count(COLLECTION));
+
+        var report = configured.ingest(COLLECTION, source);
+
+        assertEquals(1, report.removed());
+        assertEquals(0, vectors.count(COLLECTION), "segment vectors must be deleted by parent asset");
+        assertEquals(0, lexical.count(COLLECTION), "segment lexical documents must be deleted too");
+        assertTrue(manifestStore.find(COLLECTION, assetId).isEmpty(),
+                "the segment manifest must be retired after index deletion");
+        assertTrue(checkpointStore.listByCollection(COLLECTION).stream()
+                .noneMatch(checkpoint -> checkpoint.sourceKey().equals(sourceKey)),
+                "the segment-only checkpoint must be retired last");
+    }
+
     @Test void anObjectThatReturnsWithTheSameVersionAfterDeletionIsIndexedAgain() throws Exception {
         seed(2);
         service().ingest(COLLECTION, source);
