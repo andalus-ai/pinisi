@@ -45,6 +45,32 @@ class SegmentIngestionServiceTest {
         assertEquals(2, calls.get());
     }
 
+    @Test void segmentCheckpointDoesNotCollideWithAssetCheckpointInSharedStore() throws Exception {
+        var vectors = new InMemoryVectorStore();
+        var checkpoints = new InMemoryIngestionCheckpointStore();
+        var manifests = new InMemorySegmentManifestStore();
+        var calls = new AtomicInteger();
+        String assetCheckpointId = IngestionService.checkpointId(
+                COLLECTION.id(), "source-1", OBJECT.sourceKey(), OBJECT.version());
+        Instant now = Instant.parse("2026-01-01T00:00:00Z");
+        var assetCheckpoint = new IngestionCheckpoint(assetCheckpointId, "source-1", COLLECTION.id(),
+                OBJECT.sourceKey(), OBJECT.version(), "indexed", null,
+                IngestionCheckpointStatus.COMPLETED, 0, now, null);
+        assertTrue(checkpoints.create(assetCheckpoint));
+
+        var service = service(vectors, checkpoints, manifests, calls, processor(false));
+        var result = service.ingest(COLLECTION, source(), OBJECT, ASSET, OBJECT.version(),
+                SegmentIngestionService.Options.defaults());
+
+        assertNotEquals(assetCheckpointId, result.checkpointId());
+        assertEquals(2, result.indexedSegments());
+        assertEquals(IngestionCheckpointStatus.COMPLETED,
+                checkpoints.find(assetCheckpointId).orElseThrow().status());
+        assertEquals(IngestionCheckpointStatus.COMPLETED,
+                checkpoints.find(result.checkpointId()).orElseThrow().status());
+        assertEquals(2, vectors.count(COLLECTION.id()));
+    }
+
     @Test void retryReplaysPendingGenerationWithoutDuplicateRecords() throws Exception {
         var vectors = new InMemoryVectorStore(); var checkpoints = new InMemoryIngestionCheckpointStore();
         var manifests = new InMemorySegmentManifestStore(); var calls = new AtomicInteger();
