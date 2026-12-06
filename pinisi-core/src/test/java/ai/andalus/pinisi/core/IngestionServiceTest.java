@@ -238,6 +238,98 @@ class IngestionServiceTest {
                 .noneMatch(c -> c.sourceKey().equals("img-2.png")));
     }
 
+    @Test void tombstoneRetriesAfterLexicalDeletionFailure() throws Exception {
+        seed(1);
+        var manifests = new InMemorySegmentManifestStore();
+        var flakyLexical = new FlakyLexicalIndex(lexical);
+        var configured = tombstoneService(flakyLexical, checkpointStore, manifests);
+        configured.ingest(COLLECTION, source);
+        String assetId = IngestionService.assetId(COLLECTION, "fake", "img-1.png");
+        lexical.upsert(collection, new LexicalDocument("lex-1", assetOf("img-1.png"), "sunset over harbor", Map.of()));
+        assertTrue(manifests.create(manifest(assetId)));
+        source.remove("img-1.png");
+
+        var failed = configured.ingest(COLLECTION, source);
+        assertEquals(1, failed.failed());
+        assertEquals(0, vectors.count(COLLECTION), "vector cleanup precedes lexical cleanup");
+        assertEquals(1, lexical.count(COLLECTION));
+        assertTrue(manifests.find(COLLECTION, assetId).isPresent());
+        assertTrue(hasCheckpoint("img-1.png"));
+
+        flakyLexical.failDeletes = false;
+        var retried = configured.ingest(COLLECTION, source);
+        assertEquals(1, retried.removed());
+        assertEquals(0, lexical.count(COLLECTION));
+        assertTrue(manifests.find(COLLECTION, assetId).isEmpty());
+        assertFalse(hasCheckpoint("img-1.png"));
+    }
+
+    @Test void tombstoneRetriesAfterManifestDeletionFailure() throws Exception {
+        seed(1);
+        var delegate = new InMemorySegmentManifestStore();
+        var manifests = new FlakySegmentManifestStore(delegate);
+        var configured = tombstoneService(lexical, checkpointStore, manifests);
+        configured.ingest(COLLECTION, source);
+        String assetId = IngestionService.assetId(COLLECTION, "fake", "img-1.png");
+        lexical.upsert(collection, new LexicalDocument("lex-1", assetOf("img-1.png"), "sunset over harbor", Map.of()));
+        assertTrue(delegate.create(manifest(assetId)));
+        source.remove("img-1.png");
+
+        var failed = configured.ingest(COLLECTION, source);
+        assertEquals(1, failed.failed());
+        assertEquals(0, vectors.count(COLLECTION));
+        assertEquals(0, lexical.count(COLLECTION));
+        assertTrue(delegate.find(COLLECTION, assetId).isPresent());
+        assertTrue(hasCheckpoint("img-1.png"));
+
+        manifests.failDeletes = false;
+        var retried = configured.ingest(COLLECTION, source);
+        assertEquals(1, retried.removed());
+        assertTrue(delegate.find(COLLECTION, assetId).isEmpty());
+        assertFalse(hasCheckpoint("img-1.png"));
+    }
+
+    @Test void tombstoneRetriesAfterCheckpointDeletionFailure() throws Exception {
+        seed(1);
+        var manifests = new InMemorySegmentManifestStore();
+        var flakyCheckpoints = new FlakyCheckpointStore(checkpointStore);
+        var configured = tombstoneService(lexical, flakyCheckpoints, manifests);
+        configured.ingest(COLLECTION, source);
+        String assetId = IngestionService.assetId(COLLECTION, "fake", "img-1.png");
+        lexical.upsert(collection, new LexicalDocument("lex-1", assetOf("img-1.png"), "sunset over harbor", Map.of()));
+        assertTrue(manifests.create(manifest(assetId)));
+        source.remove("img-1.png");
+
+        var failed = configured.ingest(COLLECTION, source);
+        assertEquals(1, failed.failed());
+        assertEquals(0, vectors.count(COLLECTION));
+        assertEquals(0, lexical.count(COLLECTION));
+        assertTrue(manifests.find(COLLECTION, assetId).isEmpty());
+        assertTrue(hasCheckpoint("img-1.png"), "checkpoint remains the retry handle after index cleanup");
+
+        flakyCheckpoints.failDeletes = false;
+        var retried = configured.ingest(COLLECTION, source);
+        assertEquals(1, retried.removed());
+        assertFalse(hasCheckpoint("img-1.png"));
+    }
+
+    private IngestionService tombstoneService(ai.andalus.pinisi.spi.LexicalIndex lexicalStore,
+                                               IngestionCheckpointStore store,
+                                               ai.andalus.pinisi.spi.SegmentManifestStore manifests) {
+        var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        return new IngestionService("test", catalog, executor, vectors, lexicalStore, store,
+                new TickingClock(), MediaProcessingService.defaults(), manifests);
+    }
+
+    private boolean hasCheckpoint(String sourceKey) {
+        return checkpointStore.listByCollection(COLLECTION).stream().anyMatch(c -> c.sourceKey().equals(sourceKey));
+    }
+
+    private SegmentManifest manifest(String assetId) {
+        return new SegmentManifest(COLLECTION, assetId, "fake", "img-1.png", 0,
+                null, Set.of(), Set.of(), null, Set.of(), Set.of(), Set.of(), Set.of(), Instant.now());
+    }
+
     @Test void tombstoneRemovesAssetWhoseOnlyCheckpointIsSegmentProcessing() throws Exception {
         var manifestStore = new InMemorySegmentManifestStore();
         var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
@@ -727,6 +819,52 @@ class IngestionServiceTest {
         @Override public boolean replace(IngestionCheckpoint e, IngestionCheckpoint r) { return delegate.replace(e, r); }
         @Override public List<IngestionCheckpoint> listByCollection(String id) { return delegate.listByCollection(id); }
         @Override public boolean delete(IngestionCheckpoint expected) { return delegate.delete(expected); }
+    }
+
+    private static final class FlakyLexicalIndex implements ai.andalus.pinisi.spi.LexicalIndex {
+        private final InMemoryBm25LexicalIndex delegate;
+        volatile boolean failDeletes = true;
+        FlakyLexicalIndex(InMemoryBm25LexicalIndex delegate) { this.delegate = delegate; }
+        @Override public String storeId() { return delegate.storeId(); }
+        @Override public long deleteCollection(String id) { return delegate.deleteCollection(id); }
+        @Override public void upsert(CollectionDescriptor c, LexicalDocument d) { delegate.upsert(c, d); }
+        @Override public void upsertAll(CollectionDescriptor c, Collection<LexicalDocument> d) { delegate.upsertAll(c, d); }
+        @Override public boolean delete(String collectionId, String documentId) { return delegate.delete(collectionId, documentId); }
+        @Override public long deleteAsset(String collectionId, String assetId) {
+            if (failDeletes) throw new IllegalStateException("lexical index unavailable");
+            return delegate.deleteAsset(collectionId, assetId);
+        }
+        @Override public List<LexicalMatch> search(CollectionDescriptor c, String q, Set<MediaType> modalities,
+                                                    Map<String, String> filters, int offset, int limit) {
+            return delegate.search(c, q, modalities, filters, offset, limit);
+        }
+        @Override public long count(String collectionId) { return delegate.count(collectionId); }
+    }
+
+    private static final class FlakySegmentManifestStore implements ai.andalus.pinisi.spi.SegmentManifestStore {
+        private final InMemorySegmentManifestStore delegate;
+        volatile boolean failDeletes = true;
+        FlakySegmentManifestStore(InMemorySegmentManifestStore delegate) { this.delegate = delegate; }
+        @Override public String storeId() { return delegate.storeId(); }
+        @Override public long deleteCollection(String id) { return delegate.deleteCollection(id); }
+        @Override public Optional<SegmentManifest> find(String collectionId, String assetId) {
+            return delegate.find(collectionId, assetId);
+        }
+        @Override public boolean create(SegmentManifest value) { return delegate.create(value); }
+        @Override public boolean replace(SegmentManifest expected, SegmentManifest next) { return delegate.replace(expected, next); }
+        @Override public boolean deleteAsset(String collectionId, String assetId) {
+            if (failDeletes) throw new IllegalStateException("manifest store unavailable");
+            return delegate.deleteAsset(collectionId, assetId);
+        }
+    }
+
+    private static final class FlakyCheckpointStore extends DelegatingCheckpointStore {
+        volatile boolean failDeletes = true;
+        FlakyCheckpointStore(IngestionCheckpointStore delegate) { super(delegate); }
+        @Override public boolean delete(IngestionCheckpoint expected) {
+            if (failDeletes) throw new IllegalStateException("checkpoint store unavailable");
+            return super.delete(expected);
+        }
     }
 
     /** Fails asset deletion until told otherwise; everything else is the real in-memory store. */
