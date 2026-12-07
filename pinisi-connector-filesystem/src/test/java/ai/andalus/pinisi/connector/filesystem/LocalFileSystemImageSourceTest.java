@@ -44,6 +44,28 @@ class LocalFileSystemImageSourceTest {
         } while (cursor != null);
         assertEquals(java.util.List.of("a.png", "b-c.png", "m.png", "z/0.png", "z/1.png"), keys);
     }
+    @Test void largeDirectoryPagesRetainStableKeyOrderWithoutChangingPageContract() throws Exception {
+        for (int i = 0; i < 257; i++) {
+            Files.write(temp.resolve("image-" + String.format("%03d", i) + ".png"), new byte[]{1});
+        }
+        var source = new LocalFileSystemImageSource("photos", temp);
+        var keys = new java.util.ArrayList<String>();
+        String cursor = null;
+        int pages = 0;
+        do {
+            var page = source.list(new ai.andalus.pinisi.api.SourcePageRequest(cursor, 17));
+            assertTrue(page.items().size() <= 17, "a page never exceeds the requested bound");
+            page.items().forEach(object -> keys.add(object.sourceKey()));
+            cursor = page.nextCursor();
+            pages++;
+        } while (cursor != null);
+
+        assertEquals(257, keys.size());
+        assertEquals(257, keys.stream().distinct().count());
+        assertEquals(keys.stream().sorted().toList(), keys);
+        assertEquals(16, pages);
+    }
+
     @Test void rejectsCursorsItDidNotIssue() throws Exception {
         Files.write(temp.resolve("a.png"), new byte[]{1});
         var source = new LocalFileSystemImageSource("photos", temp);
