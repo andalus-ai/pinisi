@@ -331,45 +331,49 @@ class IngestionServiceTest {
     }
 
     @Test void tombstoneRemovesAssetWhoseOnlyCheckpointIsSegmentProcessing() throws Exception {
+        String videoCollectionId = "videos";
+        var videoCatalog = new DefaultCollectionCatalog(new InMemoryCollectionStore());
+        var videoCollection = videoCatalog.create(new CollectionDefinition(videoCollectionId, "Videos", "", SPACE,
+                Set.of(MediaType.VIDEO), Map.of()));
         var manifestStore = new InMemorySegmentManifestStore();
         var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
-        var configured = new IngestionService("test", catalog, executor, vectors, lexical,
+        var configured = new IngestionService("test", videoCatalog, executor, vectors, lexical,
                 checkpointStore, new TickingClock(), MediaProcessingService.defaults(), manifestStore);
 
         String sourceKey = "video.mp4";
-        String assetId = IngestionService.assetId(COLLECTION, "fake", sourceKey);
+        String assetId = IngestionService.assetId(videoCollectionId, "fake", sourceKey);
         SourceVersion version = new SourceVersion(SourceVersionKind.PROVIDER_VERSION, "v1");
         Instant indexedAt = Instant.parse("2026-06-01T00:00:00Z");
         String segmentCheckpointId = SegmentIngestionService.segmentCheckpointId(
-                COLLECTION, "fake", sourceKey, version);
-        var segmentCheckpoint = new IngestionCheckpoint(segmentCheckpointId, "fake", COLLECTION,
+                videoCollectionId, "fake", sourceKey, version);
+        var segmentCheckpoint = new IngestionCheckpoint(segmentCheckpointId, "fake", videoCollectionId,
                 sourceKey, version, "segment-indexed", null, IngestionCheckpointStatus.COMPLETED,
                 0, indexedAt, null);
         assertTrue(checkpointStore.create(segmentCheckpoint));
 
-        Asset asset = new Asset(assetId, COLLECTION, "fake", sourceKey, MediaType.VIDEO,
+        Asset asset = new Asset(assetId, videoCollectionId, "fake", sourceKey, MediaType.VIDEO,
                 URI.create("memory:///video.mp4"), Map.of());
         MediaSegment transcript = new MediaSegment("transcript-0", assetId, MediaType.TEXT,
                 new TimeRangePosition(0, 1_000), Map.of());
-        vectors.upsert(collection, new VectorRecord("video-segment-1", asset, transcript,
+        vectors.upsert(videoCollection, new VectorRecord("video-segment-1", asset, transcript,
                 new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 2, 3}), Map.of()));
-        lexical.upsert(collection, new LexicalDocument("video-lexical-1", asset,
+        lexical.upsert(videoCollection, new LexicalDocument("video-lexical-1", asset,
                 "spoken words from video", Map.of()));
-        var manifest = new SegmentManifest(COLLECTION, assetId, "fake", sourceKey, 0,
+        var manifest = new SegmentManifest(videoCollectionId, assetId, "fake", sourceKey, 0,
                 version, Set.of("video-segment-1"), Set.of("video-lexical-1"),
                 null, Set.of(), Set.of(), Set.of(), Set.of(), indexedAt);
         assertTrue(manifestStore.create(manifest));
-        assertEquals(1, vectors.count(COLLECTION));
-        assertEquals(1, lexical.count(COLLECTION));
+        assertEquals(1, vectors.count(videoCollectionId));
+        assertEquals(1, lexical.count(videoCollectionId));
 
-        var report = configured.ingest(COLLECTION, source);
+        var report = configured.ingest(videoCollectionId, source);
 
         assertEquals(1, report.removed());
-        assertEquals(0, vectors.count(COLLECTION), "segment vectors must be deleted by parent asset");
-        assertEquals(0, lexical.count(COLLECTION), "segment lexical documents must be deleted too");
-        assertTrue(manifestStore.find(COLLECTION, assetId).isEmpty(),
+        assertEquals(0, vectors.count(videoCollectionId), "segment vectors must be deleted by parent asset");
+        assertEquals(0, lexical.count(videoCollectionId), "segment lexical documents must be deleted too");
+        assertTrue(manifestStore.find(videoCollectionId, assetId).isEmpty(),
                 "the segment manifest must be retired after index deletion");
-        assertTrue(checkpointStore.listByCollection(COLLECTION).stream()
+        assertTrue(checkpointStore.listByCollection(videoCollectionId).stream()
                 .noneMatch(checkpoint -> checkpoint.sourceKey().equals(sourceKey)),
                 "the segment-only checkpoint must be retired last");
     }
