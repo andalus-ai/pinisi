@@ -17,6 +17,13 @@ import java.util.Optional;
  * Read-only source connector. Implementations should override paginated and key-based
  * methods to avoid materializing a complete source listing for each operation.
  *
+ * <p>Pagination cursors are provider-owned and opaque. Unless an implementation
+ * explicitly guarantees snapshot semantics, a multi-page traversal is a best-effort
+ * view of a changing source, not a consistent snapshot. Providers should document
+ * their ordering and mutation behavior. Consumers should periodically restart full
+ * reconciliation rather than interpreting the end of one traversal as proof that
+ * objects added behind the cursor never existed.</p>
+ *
  * <p>Legacy discovery and asset-open methods remain as compatibility adapters. A
  * provider must implement either the legacy pair or the new list/key-open methods;
  * the defaults deliberately adapt in both directions.</p>
@@ -46,7 +53,7 @@ public interface MediaSource {
         return open(asset.sourceKey());
     }
 
-    /** Returns one bounded page. Legacy providers are adapted through eager discovery. */
+    /** Returns one bounded page; snapshot consistency is provider-specific and not implied. */
     default SourcePage list(SourcePageRequest request) throws IOException {
         List<Asset> assets = discover();
         int offset = decodeCursor(request.cursor());
