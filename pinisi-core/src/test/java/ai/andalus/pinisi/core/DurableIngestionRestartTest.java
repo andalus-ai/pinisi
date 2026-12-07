@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static ai.andalus.pinisi.core.IngestionServiceTest.COLLECTION;
 import static ai.andalus.pinisi.core.IngestionServiceTest.SPACE;
@@ -174,6 +175,80 @@ class DurableIngestionRestartTest {
                     .ingest(COLLECTION, source);
 
             assertEquals(1, recovered.removed(), "restart resumes tombstone reconciliation from durable checkpoint state");
+            assertEquals(0, secondVectors.count(COLLECTION));
+            assertTrue(secondManifests.find(COLLECTION, assetId).isEmpty());
+            assertTrue(secondCheckpoints.listByCollection(COLLECTION).isEmpty());
+        } finally {
+            secondVectors.close();
+        }
+    }
+
+    @Test void tombstoneCleanupResumesAfterRestartWhenOnlySomeCheckpointsWereRetired() throws Exception {
+        var definition = new CollectionDefinition(COLLECTION, "Videos", "", SPACE,
+                Set.of(MediaType.VIDEO), Map.of());
+        var firstCatalog = new DefaultCollectionCatalog(new FileCollectionStore(root.resolve("collections")));
+        var collection = firstCatalog.create(definition);
+        var firstVectors = new FileVectorStore(root.resolve("vectors"));
+        var firstCheckpoints = new FileIngestionCheckpointStore(root.resolve("checkpoints"));
+        var firstManifests = new FileSegmentManifestStore(root.resolve("manifests"));
+        String sourceKey = "video.mp4";
+        String assetId = IngestionService.assetId(COLLECTION, "fake", sourceKey);
+        var version = new SourceVersion(SourceVersionKind.PROVIDER_VERSION, "v1");
+        Instant indexedAt = Instant.parse("2026-06-01T00:00:00Z");
+
+        var assetCheckpoint = new IngestionCheckpoint(
+                IngestionService.checkpointId(COLLECTION, "fake", sourceKey, version),
+                "fake", COLLECTION, sourceKey, version, "indexed", null,
+                IngestionCheckpointStatus.COMPLETED, 0, indexedAt, null);
+        var segmentCheckpoint = new IngestionCheckpoint(
+                SegmentIngestionService.segmentCheckpointId(COLLECTION, "fake", sourceKey, version),
+                "fake", COLLECTION, sourceKey, version, "segment-indexed", null,
+                IngestionCheckpointStatus.COMPLETED, 0, indexedAt, null);
+        assertTrue(firstCheckpoints.create(assetCheckpoint));
+        assertTrue(firstCheckpoints.create(segmentCheckpoint));
+
+        Asset video = new Asset(assetId, COLLECTION, "fake", sourceKey, MediaType.VIDEO,
+                java.net.URI.create("memory:///video.mp4"), Map.of());
+        MediaSegment transcript = new MediaSegment("transcript-0", assetId, MediaType.TEXT,
+                new TimeRangePosition(0, 1_000), Map.of());
+        firstVectors.upsert(collection, new VectorRecord("video-transcript-1", video, transcript,
+                new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 2, 3}), Map.of()));
+        assertTrue(firstManifests.create(new SegmentManifest(COLLECTION, assetId, "fake", sourceKey, 0,
+                version, Set.of("video-transcript-1"), Set.of(), null, Set.of(), Set.of(),
+                Set.of(), Set.of(), indexedAt)));
+
+        var successfulDeletes = new AtomicInteger();
+        var interruptedCheckpoints = new DelegatingCheckpointStore(firstCheckpoints) {
+            @Override public boolean delete(IngestionCheckpoint expected) {
+                if (successfulDeletes.incrementAndGet() == 2) {
+                    throw new IllegalStateException("simulated process loss after partial checkpoint retirement");
+                }
+                return super.delete(expected);
+            }
+        };
+        var firstEmbeddings = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(new FakeProvider())));
+        var firstService = new IngestionService("test", firstCatalog, firstEmbeddings, firstVectors, null,
+                interruptedCheckpoints, new TickingClock(), MediaProcessingService.defaults(), firstManifests);
+
+        var interrupted = firstService.ingest(COLLECTION, source);
+        assertEquals(1, interrupted.failed());
+        assertEquals(0, firstVectors.count(COLLECTION), "index cleanup completed before checkpoint retirement");
+        assertTrue(firstManifests.find(COLLECTION, assetId).isEmpty());
+        assertEquals(1, firstCheckpoints.listByCollection(COLLECTION).size(),
+                "one checkpoint was retired and the other remains as the recovery handle");
+        firstVectors.close();
+
+        var secondCatalog = new DefaultCollectionCatalog(new FileCollectionStore(root.resolve("collections")));
+        var secondVectors = new FileVectorStore(root.resolve("vectors"));
+        var secondCheckpoints = new FileIngestionCheckpointStore(root.resolve("checkpoints"));
+        var secondManifests = new FileSegmentManifestStore(root.resolve("manifests"));
+        try {
+            var secondEmbeddings = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(new FakeProvider())));
+            var recovered = new IngestionService("test", secondCatalog, secondEmbeddings, secondVectors, null,
+                    secondCheckpoints, new TickingClock(), MediaProcessingService.defaults(), secondManifests)
+                    .ingest(COLLECTION, source);
+
+            assertEquals(1, recovered.removed(), "restart resumes from whichever workflow checkpoint survived");
             assertEquals(0, secondVectors.count(COLLECTION));
             assertTrue(secondManifests.find(COLLECTION, assetId).isEmpty());
             assertTrue(secondCheckpoints.listByCollection(COLLECTION).isEmpty());
