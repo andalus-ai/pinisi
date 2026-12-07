@@ -66,6 +66,30 @@ class LocalFileSystemImageSourceTest {
         assertEquals(16, pages);
     }
 
+    @Test void livePaginationDoesNotClaimToBeASnapshot() throws Exception {
+        for (String name : new String[]{"a.png", "b.png", "c.png", "d.png"}) {
+            Files.write(temp.resolve(name), new byte[]{1});
+        }
+        var source = new LocalFileSystemImageSource("photos", temp);
+        var first = source.list(new ai.andalus.pinisi.api.SourcePageRequest(null, 2));
+        assertEquals(java.util.List.of("a.png", "b.png"),
+                first.items().stream().map(o -> o.sourceKey()).toList());
+
+        // Insert on both sides of the consumed key. The connector uses a key cursor,
+        // so an insertion behind it is intentionally discovered by the next full scan.
+        Files.write(temp.resolve("aa.png"), new byte[]{1});
+        Files.write(temp.resolve("bb.png"), new byte[]{1});
+        var second = source.list(new ai.andalus.pinisi.api.SourcePageRequest(first.nextCursor(), 10));
+        assertEquals(java.util.List.of("bb.png", "c.png", "d.png"),
+                second.items().stream().map(o -> o.sourceKey()).toList());
+        assertNull(second.nextCursor());
+
+        var restarted = source.list(ai.andalus.pinisi.api.SourcePageRequest.first(10));
+        assertEquals(java.util.List.of("a.png", "aa.png", "b.png", "bb.png", "c.png", "d.png"),
+                restarted.items().stream().map(o -> o.sourceKey()).toList(),
+                "a new traversal discovers additions made behind the prior cursor");
+    }
+
     @Test void rejectsCursorsItDidNotIssue() throws Exception {
         Files.write(temp.resolve("a.png"), new byte[]{1});
         var source = new LocalFileSystemImageSource("photos", temp);
