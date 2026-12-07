@@ -36,17 +36,39 @@ public final class LocalFileSystemImageSource implements MediaSource {
     }
 
     /**
-     * Lists objects ordered by source key. The cursor encodes the last key returned, so the next page is
-     * "every key after it": files added or removed between pages can never cause a still-present file to be
-     * skipped (an offset cursor would, and ingestion reconciliation would then delete it from the index).
-     * Each call re-walks the directory tree; it holds no state between pages.
+     * Lists objects in source-key order while retaining at most one page plus a look-ahead item.
+     * The opaque key cursor avoids offset instability when entries disappear between calls. Each
+     * page re-walks the tree; the connector does not retain a directory snapshot between requests.
      */
     @Override public SourcePage list(SourcePageRequest request) throws IOException {
-        List<SourceObject> objects = discoverObjects();
-        int start = request.cursor() == null ? 0 : firstIndexAfter(objects, decodeCursor(request.cursor()));
-        int end = (int) Math.min(objects.size(), (long) start + request.pageSize());
-        return new SourcePage(objects.subList(start, end),
-                end < objects.size() ? encodeCursor(objects.get(end - 1).sourceKey()) : null);
+        Objects.requireNonNull(request, "request");
+        String afterKey = request.cursor() == null ? null : decodeCursor(request.cursor());
+        int capacity = request.pageSize() + 1;
+        NavigableMap<String, SourceObject> page = new TreeMap<>();
+        try (var paths = Files.walk(root)) {
+            var iterator = paths.filter(p -> !p.equals(root))
+                    .filter(p -> Files.isRegularFile(p, NOFOLLOW_LINKS))
+                    .filter(LocalFileSystemImageSource::isImage).iterator();
+            while (iterator.hasNext()) {
+                Path path = iterator.next();
+                try {
+                    Path safe = path.toRealPath(NOFOLLOW_LINKS);
+                    if (!safe.startsWith(root)) continue;
+                    SourceObject object = toSourceObject(safe);
+                    String key = object.sourceKey();
+                    if (afterKey != null && key.compareTo(afterKey) <= 0) continue;
+                    page.putIfAbsent(key, object);
+                    if (page.size() > capacity) page.pollLastEntry();
+                } catch (NoSuchFileException vanished) {
+                    // Deleted while walking: it is simply not part of this listing.
+                }
+            }
+        }
+        boolean hasMore = page.size() > request.pageSize();
+        List<SourceObject> items = new ArrayList<>(page.values());
+        if (hasMore) items.removeLast();
+        String next = hasMore ? encodeCursor(items.getLast().sourceKey()) : null;
+        return new SourcePage(items, next);
     }
 
     @Override public Optional<SourceObject> stat(String sourceKey) throws IOException {
@@ -155,16 +177,6 @@ public final class LocalFileSystemImageSource implements MediaSource {
         } catch (IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid filesystem pagination cursor", invalid);
         }
-    }
-
-    /** Binary search for the first object whose key sorts strictly after {@code key}. */
-    private static int firstIndexAfter(List<SourceObject> sorted, String key) {
-        int low = 0, high = sorted.size();
-        while (low < high) {
-            int mid = (low + high) >>> 1;
-            if (sorted.get(mid).sourceKey().compareTo(key) <= 0) low = mid + 1; else high = mid;
-        }
-        return low;
     }
 
     private static boolean isImage(Path path) {
