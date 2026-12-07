@@ -108,3 +108,12 @@ When configured in retrieval, the lease provider is read once per asset per requ
 ## Collection deletion and lease fencing
 
 Wrap the same durable `AssetIngestionLeaseStore` used by asset ingestion, segment ingestion, and retrieval in `DeletionAwareAssetIngestionLeaseStore`, passing the same `CollectionDeletionJournal` used by `DefaultCollectionLifecycleCoordinator`. Register the wrapper in the coordinator's `CollectionDataStore` list. The coordinator journals PENDING before store cleanup; from that point the wrapper rejects new acquisitions and renewals for the deleting collection, including while cleanup is FAILED and awaiting retry. Releases and `deleteCollection` remain delegated so existing workers can release and the coordinator can clear the lease namespace. This is a collection-scoped admission fence, not a distributed transaction; all writer paths must use the wrapper and the shared journal/provider.
+
+
+## Pagination consistency and reconciliation
+
+A successful paginated traversal is not automatically a point-in-time snapshot. The `MediaSource` contract guarantees opaque cursors and bounded pages where the provider supports them; it does not impose one cross-request snapshot model on every connector.
+
+The local filesystem connector orders by normalized source key and re-walks the directory for each page. Its cursor resumes strictly after the last key returned. This prevents offset-based skipping when an earlier entry is deleted, but additions whose keys sort before or at the consumed cursor are not returned by that traversal. Additions after the cursor may appear in later pages, and deletions may disappear before they are reached. The connector retains no cross-request snapshot.
+
+Ingestion must therefore treat pagination as incremental discovery, not as proof of a globally consistent source state. Continue to reject repeated cursors and duplicate keys; do not reconcile source tombstones from an invalid or interrupted listing. Run a fresh full traversal during subsequent reconciliation cycles so changes behind a prior cursor are eventually observed. Connectors that can provide durable snapshot tokens may document and implement stronger guarantees, but generic orchestration must not assume them.
