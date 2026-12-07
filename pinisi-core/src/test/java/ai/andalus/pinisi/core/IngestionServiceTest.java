@@ -347,8 +347,11 @@ class IngestionServiceTest {
                 0, indexedAt, null);
         assertTrue(checkpointStore.create(segmentCheckpoint));
 
-        Asset asset = assetOf(sourceKey);
-        vectors.upsert(collection, new VectorRecord("video-segment-1", asset,
+        Asset asset = new Asset(assetId, COLLECTION, "fake", sourceKey, MediaType.VIDEO,
+                URI.create("memory:///video.mp4"), Map.of());
+        MediaSegment transcript = new MediaSegment("transcript-0", assetId, MediaType.TEXT,
+                new TimeRangePosition(0, 1_000), Map.of());
+        vectors.upsert(collection, new VectorRecord("video-segment-1", asset, transcript,
                 new EmbeddingVector(SPACE, MediaType.TEXT, new float[]{1, 2, 3}), Map.of()));
         lexical.upsert(collection, new LexicalDocument("video-lexical-1", asset,
                 "spoken words from video", Map.of()));
