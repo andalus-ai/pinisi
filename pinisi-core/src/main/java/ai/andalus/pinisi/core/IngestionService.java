@@ -75,12 +75,16 @@ import java.util.function.Consumer;
  *       bounded by {@link Options#maxObjectBytes()}. Objects over the bound fail, they are never
  *       truncated. The set of discovered source keys is held for reconciliation, so memory grows
  *       with the number of objects, not with their size.</li>
- *   <li>An {@code IN_PROGRESS} checkpoint found at the start of a run is treated as the remains of
- *       an interrupted run and is taken over. There is no lease or heartbeat, so only one
- *       writer per collection and source is supported. A second concurrent call on the same
- *       service <em>instance</em> is rejected; separate instances or processes are not
- *       coordinated beyond checkpoint compare-and-set. Since vector ids are deterministic, an
- *       accidental overlap wastes work but cannot duplicate or corrupt index entries.</li>
+ *   <li>One object is claimed at a time through the optional {@link AssetIngestionLeaseStore}.
+ *       When all ingestion workers share the same durable lease provider, separate service
+ *       instances/processes coordinate per asset; successful claims advance fencing tokens and
+ *       stale workers cannot complete later checkpoint/index mutations through this service.
+ *       Without a lease provider, cross-instance writer coordination is not provided. A second
+ *       concurrent call on the same service instance and collection/source pair is always
+ *       rejected.</li>
+ *   <li>The service retains the collection's existing checkpoints and the current traversal's
+ *       discovered source keys for reconciliation. Memory therefore grows with indexed and
+ *       discovered object counts, not media payload size.</li>
  * </ul>
  */
 public final class IngestionService {

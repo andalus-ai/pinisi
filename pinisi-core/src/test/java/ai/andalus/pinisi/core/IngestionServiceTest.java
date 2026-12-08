@@ -680,6 +680,41 @@ class IngestionServiceTest {
 
     // ---- guards --------------------------------------------------------------------------------
 
+    @Test void separateServiceInstancesCoordinateTheSameAssetThroughSharedLeaseStore() throws Exception {
+        seed(1);
+        provider.gate = new CountDownLatch(1);
+        provider.entered = new CountDownLatch(1);
+        var leases = new InMemoryAssetIngestionLeaseStore();
+        var executor = new MultimodalEmbeddingService(new MultimodalEmbeddingProviderRegistry(List.of(provider)));
+        var firstWorker = new IngestionService("test", catalog, executor, vectors, lexical, checkpointStore,
+                new TickingClock(), MediaProcessingService.defaults(), null, null, leases);
+        var secondWorker = new IngestionService("test", catalog, executor, vectors, lexical, checkpointStore,
+                new TickingClock(), MediaProcessingService.defaults(), null, null, leases);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<IngestionService.Report> first = pool.submit(() -> firstWorker.ingest(COLLECTION, source));
+            assertTrue(provider.entered.await(5, TimeUnit.SECONDS), "first worker must hold the asset lease while embedding");
+
+            IngestionService.Report contended = secondWorker.ingest(COLLECTION, source);
+
+            assertEquals(1, contended.contended(), "the second instance must observe the active per-asset lease");
+            assertEquals(0, contended.indexed());
+            assertEquals(1, provider.embedCalls.get(), "a contending worker must not embed the same asset");
+            provider.gate.countDown();
+            assertEquals(1, first.get(5, TimeUnit.SECONDS).indexed());
+
+            assertEquals(1, vectors.count(COLLECTION));
+            assertEquals(1, provider.embedCalls.get());
+            var record = vectors.search(collection, query(), 10).getFirst().record();
+            assertEquals("1", record.metadata().get(AssetIngestionLeaseMetadata.FENCING_TOKEN));
+            assertEquals(IngestionCheckpointStatus.COMPLETED,
+                    checkpointStore.listByCollection(COLLECTION).getFirst().status());
+        } finally {
+            provider.gate.countDown();
+            pool.shutdownNow();
+        }
+    }
+
     @Test void ingestingTheSameSourceConcurrentlyIsRejected() throws Exception {
         seed(1);
         provider.gate = new CountDownLatch(1);
