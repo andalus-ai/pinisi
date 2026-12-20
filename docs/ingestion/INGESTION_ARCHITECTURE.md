@@ -28,6 +28,7 @@ The MediaSource SPI separates object discovery, metadata inspection, and content
 
 ## Checkpoints and recovery
 IngestionCheckpoint is immutable progress for one source object version. It records the processing stage, an opaque stage/source cursor, status, revision, update time, and an optional failure summary. IngestionCheckpointStore is the provider-neutral persistence SPI:
+- `pageByCollection(collectionId, pageSize, cursor)` returns a bounded page with an opaque continuation cursor. Providers define a stable traversal order; cursors do not imply snapshot consistency. The compatibility default pages over `listByCollection` and is not bounded-memory. `FileIngestionCheckpointStore` overrides it by scanning storage keys while retaining at most pageSize+1 decoded records (O(N log P) traversal work and O(P) retained checkpoint memory). This avoids collection-sized result materialization but does not yet avoid scanning the full directory on each page.
 
 - create is idempotent by checkpoint ID and rejects duplicates.
 - find retrieves one exact checkpoint.
