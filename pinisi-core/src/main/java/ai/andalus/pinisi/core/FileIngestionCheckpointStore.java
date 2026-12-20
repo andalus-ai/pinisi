@@ -5,8 +5,11 @@ import ai.andalus.pinisi.api.IngestionCheckpointStatus;
 import ai.andalus.pinisi.api.SourceVersion;
 import ai.andalus.pinisi.api.SourceVersionKind;
 import ai.andalus.pinisi.spi.IngestionCheckpointStore;
+import ai.andalus.pinisi.spi.IngestionCheckpointPage;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
@@ -55,6 +58,42 @@ public final class FileIngestionCheckpointStore implements IngestionCheckpointSt
         requireText(collectionId, "collectionId");
         return records.locked(() -> records.readAll().stream().map(FileIngestionCheckpointStore::decode)
                 .filter(c -> c.collectionId().equals(collectionId)).sorted(Comparator.comparing(IngestionCheckpoint::id)).toList());
+    }
+
+    @Override public IngestionCheckpointPage pageByCollection(String collectionId, int pageSize, String cursor) {
+        requireText(collectionId, "collectionId");
+        if (pageSize < 1 || pageSize > 10_000) {
+            throw new IllegalArgumentException("pageSize must be between 1 and 10000");
+        }
+        String afterKey = decodePageCursor(cursor);
+        return records.locked(() -> {
+            List<Properties> candidates = records.readMatchingPageAfter(afterKey, pageSize + 1,
+                    properties -> collectionId.equals(properties.getProperty("collectionId")));
+            boolean hasMore = candidates.size() > pageSize;
+            List<IngestionCheckpoint> page = candidates.subList(0, Math.min(pageSize, candidates.size()))
+                    .stream().map(FileIngestionCheckpointStore::decode).toList();
+            String next = hasMore
+                    ? encodePageCursor(records.pathFor(page.get(page.size() - 1).id()).getFileName().toString())
+                    : null;
+            return new IngestionCheckpointPage(page, next);
+        });
+    }
+
+    private static String decodePageCursor(String cursor) {
+        if (cursor == null) return null;
+        try {
+            String key = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
+            if (!key.matches("[0-9a-f]{64}\\.properties")) {
+                throw new IllegalArgumentException("Invalid checkpoint page cursor");
+            }
+            return key;
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Invalid checkpoint page cursor", invalid);
+        }
+    }
+
+    private static String encodePageCursor(String key) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(key.getBytes(StandardCharsets.UTF_8));
     }
 
     @Override public boolean replace(IngestionCheckpoint expected, IngestionCheckpoint replacement) {
