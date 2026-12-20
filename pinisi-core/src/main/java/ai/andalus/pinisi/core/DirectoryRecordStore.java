@@ -19,9 +19,11 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Predicate;
 
 /**
  * One small {@link Properties} record per file, replaced atomically, with every access serialized
@@ -32,8 +34,8 @@ import java.util.concurrent.ConcurrentMap;
  * survives a crash or power loss and a reader never sees a half-written record. Leftover temporary
  * files from a crashed writer are removed on open (safe: writers only write while holding the lock).</p>
  *
- * <p>Listing reads every record, so cost grows linearly with the number of records. That suits
- * thousands to low hundreds of thousands of small records; larger deployments need a database.</p>
+ * <p>Listing reads every record, so cost grows linearly with the number of records; bounded page
+ * reads retain only the requested number of matching records but still scan the directory.</p>
  */
 final class DirectoryRecordStore {
     private static final ConcurrentMap<Path, Object> JVM_LOCKS = new ConcurrentHashMap<>();
@@ -110,6 +112,32 @@ final class DirectoryRecordStore {
             return all;
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot list " + kind + " records", e);
+        }
+    }
+
+    /**
+     * Reads at most {@code limit} matching records after the opaque storage-key cursor.
+     * The directory is scanned, but retained Properties objects are bounded by {@code limit}.
+     * Must be called while holding {@link #locked}.
+     */
+    List<Properties> readMatchingPageAfter(String afterKey, int limit, Predicate<Properties> matches) {
+        if (limit < 1) throw new IllegalArgumentException("limit must be positive");
+        Objects.requireNonNull(matches, "matches");
+        TreeMap<String, Properties> selected = new TreeMap<>();
+        try (var paths = Files.list(directory)) {
+            var iterator = paths.iterator();
+            while (iterator.hasNext()) {
+                Path path = iterator.next();
+                String key = path.getFileName().toString();
+                if (!key.endsWith(SUFFIX) || (afterKey != null && key.compareTo(afterKey) <= 0)) continue;
+                Optional<Properties> candidate = read(path);
+                if (candidate.isEmpty() || !matches.test(candidate.get())) continue;
+                selected.put(key, candidate.get());
+                if (selected.size() > limit) selected.pollLastEntry();
+            }
+            return List.copyOf(selected.values());
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot page " + kind + " records", e);
         }
     }
 

@@ -61,6 +61,39 @@ public abstract class IngestionCheckpointStoreContract {
         assertFalse(store.delete(advanced), "deleting twice is a no-op");
         assertTrue(store.create(initial), "a deleted identity can be created again");
     }
+    @Test protected void pagesCollectionCheckpointsWithoutDuplicatesOrCrossCollectionLeakage() {
+        var store = createCheckpointStore();
+        for (int i = 0; i < 5; i++) {
+            assertTrue(store.create(checkpoint("source-page", "asset-" + i, "v1",
+                    IngestionCheckpointStatus.COMPLETED, 0, null)));
+        }
+        assertTrue(store.create(checkpointIn("another-collection", "source-page", "other", "v1")));
+
+        var ids = new java.util.ArrayList<String>();
+        String cursor = null;
+        int pages = 0;
+        do {
+            var page = store.pageByCollection("contract-collection", 2, cursor);
+            assertTrue(page.checkpoints().size() <= 2);
+            assertTrue(page.checkpoints().stream().allMatch(c -> c.collectionId().equals("contract-collection")));
+            ids.addAll(page.checkpoints().stream().map(IngestionCheckpoint::id).toList());
+            cursor = page.nextCursor();
+            pages++;
+            assertTrue(pages <= 3, "pagination must make forward progress");
+        } while (cursor != null);
+
+        assertEquals(5, ids.size());
+        assertEquals(5, ids.stream().distinct().count());
+        assertEquals(5, store.listByCollection("contract-collection").size());
+        assertEquals(3, pages);
+    }
+
+    @Test protected void rejectsInvalidCheckpointPageSizes() {
+        var store = createCheckpointStore();
+        assertThrows(IllegalArgumentException.class, () -> store.pageByCollection("contract-collection", 0, null));
+        assertThrows(IllegalArgumentException.class, () -> store.pageByCollection("contract-collection", 10_001, null));
+    }
+
     private static IngestionCheckpoint checkpointIn(String collection, String source, String key, String version) {
         var token = new SourceVersion(SourceVersionKind.ETAG, version);
         return new IngestionCheckpoint(collection + ":" + source + ":" + key + ":" + version, source, collection, key,
